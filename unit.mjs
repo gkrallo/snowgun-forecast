@@ -1528,6 +1528,62 @@ describe("Rättat efter granskningen 28 november", () => {
       assert.deepEqual(app.win.__native || [], [], "inga inbyggda frågerutor");
     } finally { app.close(); }
   });
+
+  /* Nordlig vind går längs större delen av spåret, men i norra änden ligger
+     gatan tvärs. Fläktar vid brunn 3, 7 och 9 har då 0,6–1,1 m/s tvärvind
+     vid 3 m/s, den vid brunn 14 har hela vinden emot sig. Medianen är bra. */
+  const NORTH = () => ({ temp: -8, rh: 70, wind: 3, gust: 4, dir: 0 });
+  const place = (app, nos) => app.run(`for (const no of ${JSON.stringify(nos)}) {
+    const w = BUILTIN_WELLS.find(x => x.no === no); addGun("fan", w.lat, w.lon); }`);
+  const north = wb => point(wb, { wind: 3, gust: 4, dir: 0 });
+
+  test("ett aggregat som blåser snön utanför nämns fast medianen är bra", async () => {
+    const app = await loadApp({ wx: NORTH });
+    try {
+      app.$("tabWind").click();
+      place(app, [3, 7, 9, 14]);
+      const a = app.get(`assess(${JSON.stringify(north(-8))})`);
+      assert.equal(a.state, "go", "timmen ska behålla sin färg");
+      assert.match(a.gunNote, /ca \d+ m i sidled vid aggregatet vid brunn 14/);
+      assert.deepEqual(a.reasons, [a.gunNote]);
+      assert.match(app.$("verdictWhy").textContent, /kapacitet på fläkt.*vid brunn 14/, "syns inte i beskedet överst");
+      assert.match(app.$("planSummary").textContent, /vid brunn 14\. Tryck på aggregatet/, "syns inte under kartan");
+
+      place(app, [16]);
+      const b = app.get(`assess(${JSON.stringify(north(-8))})`);
+      assert.match(b.gunNote, /utanför spåret vid 2 av 5 aggregat, mest vid brunn 1[46] \(ca \d+ m\)/);
+    } finally { app.close(); }
+  });
+
+  test("raden om aggregaten visas inte vid stopp, i svag vind eller utan aggregat", async () => {
+    const app = await loadApp({ wx: NORTH });
+    try {
+      app.$("tabWind").click();
+      // Utan aggregat: spåret går åt alla håll, så "varierar" säger ingenting.
+      assert.equal(app.get(`assess(${JSON.stringify(north(-8))})`).gunNote, null);
+      place(app, [3, 7, 9, 14]);
+      const stop = app.get(`assess(${JSON.stringify(north(1))})`);
+      assert.equal(stop.state, "stop");
+      assert.equal(stop.gunNote, null);
+      assert.ok(!stop.reasons.some(r => /varierar|aggregat/.test(r)), stop.reasons.join(" · "));
+      const calm = app.get(`assess(${JSON.stringify(point(-8, { wind: 1, gust: 1.5, dir: 0 }))})`);
+      assert.equal(calm.gunNote, null, "1 m/s för inte snön utanför någonstans");
+    } finally { app.close(); }
+  });
+
+  test("driver snön utanför vid de flesta aggregaten sägs det en gång", async () => {
+    // Västlig vind ligger tvärs nästan hela spåret. Då är medianen dålig,
+    // timmen blir gul av den, och raden om enstaka aggregat läggs inte till.
+    const app = await loadApp();
+    try {
+      app.$("tabWind").click();
+      place(app, [3, 7, 9, 14]);
+      const a = app.get(`assess(${JSON.stringify(point(-8, { wind: 3, gust: 4, dir: 270 }))})`);
+      assert.equal(a.state, "marginal");
+      assert.equal(a.gunNote, null);
+      assert.equal(a.reasons.filter(r => /i sidled/.test(r)).length, 1);
+    } finally { app.close(); }
+  });
 });
 
 describe("Mätpass med pucken", () => {

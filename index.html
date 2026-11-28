@@ -8,7 +8,11 @@
 <meta name="description" content="Våttemperatur, vind och körfönster för snöproduktion i längdskidspår.">
 <meta property="og:title" content="Snöprognos">
 <meta property="og:description" content="Våttemperatur, vind och körfönster för snöproduktion i längdskidspår.">
-<meta property="og:image" content="https://gkrallo.github.io/snowgun-forecast/preview.png">
+<!-- Länkbilden är en skärmbild av appen, 1200 × 630. Byts den: ändra ?v= också,
+     annars visar Messenger och andra den gamla som de har sparad. -->
+<meta property="og:image" content="https://gkrallo.github.io/snowgun-forecast/preview.png?v=24">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gkrallo.github.io/snowgun-forecast/">
 <meta property="og:type" content="website">
 
@@ -720,7 +724,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -981,11 +985,16 @@ function assess(pt) {
     if (state === "go") state = "marginal";
     reasons.push(`snön driver ca ${Math.round(drift.centre)} m i sidled, spåret är ${S.trailWidth} m brett`);
   }
-  if (state === "stop" && wc.mode !== "manual" && wc.min * 1 < wc.max * 0.5) {
-    reasons.push(`tvärvinden varierar ${fmt(wc.min)}–${fmt(wc.max)} m/s längs spåret`);
+  // Medianen kan se bra ut fast enstaka aggregat står illa till. Timmen
+  // behåller sin färg: åtgärden är att vrida eller flytta ett aggregat, inte
+  // att vänta. Har medianen redan gett raden ovan sägs det inte en gång till.
+  let gunNote = null;
+  if (state !== "stop" && !(drift.centre > S.trailWidth / 2)) {
+    gunNote = gunsOffTrack(pt);
+    if (gunNote) reasons.push(gunNote += " — se kartan under Vind & sikte");
   }
 
-  return { state, reasons, geo, drift, fanCap, lanceCap, th };
+  return { state, reasons, geo, drift, fanCap, lanceCap, th, gunNote };
 }
 
 function fmt(v, dec = 1) {
@@ -1760,6 +1769,39 @@ function windContext(pt) {
   return crossStats(pt.wind, pt.dir);
 }
 
+/* Säger till när snön driver utanför spåret vid något aggregat. Samma
+   bedömning som kartan gör när den färgar aggregaten (segState): värsta
+   riktningen inom det aggregatet täcker, och aggregatets egen fallhöjd — en
+   lans driver längre än en fläkt i samma vind.
+
+   Förut fanns här en rad om att "tvärvinden varierar … längs spåret". Den
+   visades bara när det redan var stopp, och på en sluten slinga ligger alltid
+   någon bit i vindens riktning, så den hade stått på varje timme om villkoret
+   bara vänts. Det som är värt att veta är om något aggregat faktiskt blåser
+   snön utanför. Räknas ur den cachade bäringsprofilen: bedömningen görs för
+   varje punkt i graferna. */
+function gunsOffTrack(pt) {
+  const p = getWindProfile();
+  if (p.mode !== "guns") return null;
+  let n = 0, worst = null;
+  p.sets.forEach((set, i) => {
+    const g = guns[i];
+    if (!g || !set.length) return;
+    const cross = Math.max(...set.map(b => crossOf(pt.wind, pt.dir, b)));
+    const d = driftDistance(cross, g.type).centre;
+    if (!(d > S.trailWidth / 2)) return;
+    n++;
+    if (!worst || d > worst.d) worst = { d, g };
+  });
+  if (!n) return null;
+  const nw = nearestWell(worst.g.lat, worst.g.lon);
+  const where = nw ? ` vid brunn ${nw.well.no}` : "";
+  const m = Math.round(worst.d);
+  return n === 1
+    ? `snön driver ca ${m} m i sidled vid aggregatet${where}`
+    : `snön driver utanför spåret vid ${n} av ${guns.length} aggregat, mest${where} (ca ${m} m)`;
+}
+
 /* ==========================================================================
    14. PLANERINGSKARTAN
    ========================================================================== */
@@ -2379,11 +2421,14 @@ function renderPlan() {
     ? `${guns.filter(g => g.type === "fan").length} fläktar och ${guns.filter(g => g.type === "lance").length} lansar utplacerade.`
     : "Placera ut aggregaten så får varje kanon ett eget riktningsråd.";
   if (pt) {
+    const off = gunsOffTrack(pt);
     const pct = Math.round(good / total * 100);
     const när = sliderOffsetH === 0 ? "Med vinden just nu" : `${dayPrefix(pt.x)} ${clock(pt.x)}`;
     $("planSummary").innerHTML =
       `${när} landar snön innanför spårbredden på <b>${pct} %</b> av spåret ` +
-      `(${Math.round(good)} av ${Math.round(total)} m). ` + gunsTxt;
+      `(${Math.round(good)} av ${Math.round(total)} m). ` + gunsTxt +
+      // Samma rad som i beskedet överst, men för den tid reglaget står på.
+      (off ? ` <b>${esc(off.charAt(0).toUpperCase() + off.slice(1))}.</b> Tryck på aggregatet för att se hur det ska vridas.` : "");
   } else {
     $("planSummary").innerHTML =
       `Ingen väderprognos hämtad än, så kartan visar spåret, brunnarna och aggregaten men inte vinden. ` +
@@ -2521,6 +2566,9 @@ function renderHero() {
     why = `${Math.round(a.fanCap)} % kapacitet på fläkt` +
           (a.lanceCap > 0 ? `, ${Math.round(a.lanceCap)} % på lans` : ", ännu för varmt för lans") +
           (q ? ` · räcker till kvalitet ${q}` : "");
+    // Vid Kör visas annars inga skäl, och då syntes aldrig att ett aggregat
+    // stod illa till förrän man öppnade kartan.
+    if (a.gunNote) why += ". " + a.gunNote.charAt(0).toUpperCase() + a.gunNote.slice(1) + ".";
   } else {
     why = a.reasons[0] ? a.reasons[0].charAt(0).toUpperCase() + a.reasons[0].slice(1) + "." : "";
     if (a.reasons.length > 1) why += " " + a.reasons[1].charAt(0).toUpperCase() + a.reasons[1].slice(1) + ".";

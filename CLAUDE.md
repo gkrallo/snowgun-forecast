@@ -139,9 +139,14 @@ allt som ändrar spår, kanoner eller `S` ska anropa `invalidateWindProfile`.
 ## Snödjup och barmark
 
 Snödjup = snöyta − barmark, ruta för ruta. Fliken **Snödjup** har än så länge
-bara barmarken; snömätningen och Firebase kommer sedan. Underlaget är
-`koncept_och_ux_f_r_sn_djupsm_tning.md` och TypeScript-modulen bredvid — idéer,
-inte kod som körs. Fältinstruktionen ligger i `docs/barmarksmatning.md`.
+bara barmarken. Snömätning i realtid ska byggas i Snökoll, för inloggade
+(beslutat 28 november). Fältinstruktionen ligger i `docs/barmarksmatning.md`.
+
+De första idéerna — `koncept_och_ux_f_r_sn_djupsm_tning.md` och en
+TypeScript-modul — ligger i `matdata/ideer/`, utanför git. De låg publikt i
+roten till version 23 och säger emot det som gäller nu på flera punkter:
+brunn 7-locket som nollpunkt, höjder i RH2000, ett helt rutnät i ett
+Firestore-dokument. Läs dem som bakgrund, inte som beslut.
 
 - **Rutnät** på en meter med origo i brunn 7, via `bareXY`/`bareLatLon` och
   WGS84-värdena i `BARE_M`. Allt som hamnar i rutnätet ska gå genom dem.
@@ -296,6 +301,13 @@ inte kod som körs. Fältinstruktionen ligger i `docs/barmarksmatning.md`.
 - **Riktningsrådet** ("Vrid N° åt vänster") räknas mot dit kanonen pekar
   (`plumeShape`), inte mot spårets riktning. Förut var rådet detsamma hur
   kanonen än stod, och tvärtom för en kanon riktad mot listans ordning.
+- **Enstaka aggregat utanför spåret.** Beskedet räknar med medianen över
+  aggregaten, kartan med varje aggregat för sig. `gunsOffTrack` säger till
+  när något aggregat blåser snön utanför fast medianen är bra — i beskedet
+  överst och under kartan — utan att ändra timmens färg. Den ersatte en rad
+  om att "tvärvinden varierar längs spåret", som bara visades vid stopp; på
+  en sluten slinga varierar den alltid, så vänd inte bara på ett sådant
+  villkor.
 - **Varvsömmen i täckningen.** `gunCoverage` går förbi sömmen på en sluten
   slinga. Sömmen ligger 4 m från brunn 14, där en fläkt "täckte 39 m".
 - **Aggregat ändrar mer än kartan.** Placeras, flyttas eller tas en kanon
@@ -359,6 +371,11 @@ Därför frågar appen efter en ny service worker när den kommer fram på
 skärmen och laddar om när den nya tagit över (`reloadForUpdate`). Den första
 utgåvan med det var version 10; äldre installationer måste startas om för
 hand en gång.
+
+**Länkbilden** `preview.png` (det som visas när länken delas) är en skärmbild
+av appen i 1200 × 630, tagen med Chrome utan fönster i 750 × 394 och skala
+1,6. Byts den ska `?v=` i `og:image` i `index.html` ändras, annars visar
+Messenger och andra den bild de har sparad.
 
 Testa lokalt med en enkel server, till exempel `python -m http.server 8000`,
 och öppna `http://localhost:8000`. Service worker, geolocation och
