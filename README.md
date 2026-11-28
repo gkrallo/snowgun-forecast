@@ -17,7 +17,7 @@ våttemperatur, vind och sidodrift håller sig inom gränserna. Gula fönster ä
 marginella, gröna är trygga.
 
 **I stunden — måste vi stoppa i natt?**
-Fliken *Timme för timme* visar kvartsvis upplösning de närmaste sex timmarna och
+Fliken *Timmar* visar kvartsvis upplösning de närmaste sex timmarna och
 timvis därefter, med färgmarkering per rad. Där syns när våttemperaturen kryper
 över gränsen mot morgonen och när vinden vänder.
 
@@ -25,6 +25,13 @@ timvis därefter, med färgmarkering per rad. Där syns när våttemperaturen kr
 Fliken *Vind & sikte* delar upp vinden i en komposant längs spåret (harmlös) och
 en tvärs spåret (problemet). Utifrån kastbanans höjd räknas driften ut, och
 appen säger hur många grader kanonen behöver vridas mot vinden.
+
+**Hur mycket snö ligger det?**
+Flikarna *Snödjup* och *Uppdrag* hör till snödjupsmätningen, som är under
+uppbyggnad. Marken mäts in innan snön kommer, med en GNSS-puck på en
+fyrhjuling och efterberäkning mot Lantmäteriets referensstation
+(`docs/barmarksmatning.md`). Snödjupet blir sedan snöytan minus marken. Än så
+länge finns bara barmarken; *Uppdrag* visar vad som återstår att köra.
 
 Läs in en GPX-fil från en runda i spåret så används spårets verkliga geometri i
 stället för en enda riktning. Kartan färgar varje sträcka efter om snön landar
@@ -86,9 +93,8 @@ Brunnar och aggregat sparas per spår i webbläsaren.
 
 ## Inbyggt spår
 
-Sparbanksspåret i Lidköping följer med appen: ett varv ur en GPX-logg,
-förenklat till 56 punkter och drygt en kilobyte. Bara geometrin är inbakad,
-inga tidsstämplar.
+Sparbanksspåret i Lidköping följer med appen: medelvarvet ur fem varv med en
+klocka, drygt tvåhundra punkter. Bara geometrin är inbakad, inga tidsstämplar.
 
 Spåret laddas automatiskt när den valda platsen ligger inom 15 km från det.
 Längre bort döljs det — en karta över Lidköping ovanpå Arvikas väderprognos
@@ -111,7 +117,7 @@ varv av ungefär den längden tas det med minst söm. Utan täckningstestet fast
 sökningen på en delslinga, eftersom en runda ofta passerar startpunkten mitt
 i varvet. Är slingan sluten fogas den ihop så att det inte blir ett hål.
 
-Loggen förenklas sedan med Douglas–Peucker vid 2,5 meters tolerans, hörnen
+Loggen förenklas sedan med Douglas–Peucker vid 3 meters tolerans, hörnen
 rundas av med två varv Chaikin, och resultatet förenklas igen vid 0,8 m för
 att plocka bort punkter på raksträckorna. En runda på 2,3 km med en punkt i
 sekunden går från 2 449 punkter till drygt hundra, med segment på omkring
@@ -141,9 +147,9 @@ mäter sin egen fukt och visar flera grader för varmt.
 mättnadsångtryck enligt Buck (1996) och verkligt lufttryck från prognosen.
 Modellen ligger inom ett par tiondels grad från tabellvärden.
 
-Den tidigare versionen använde Stulls approximation (2011). Den är snabb men
-räknar 0,3–0,7 grader för kallt vid hög luftfuktighet, alltså precis i de lägen
-som är intressanta här. Båda finns kvar under ⚙️ för jämförelse.
+Stulls approximation (2011) finns kvar som alternativ under ⚙️. Den är snabb
+men räknar 0,2–0,5 grader för kallt vid hög luftfuktighet, alltså precis i de
+lägen som är intressanta här.
 
 | Luft / RF | Facit | Psykrometrisk | Stull |
 | --- | --- | --- | --- |
@@ -157,7 +163,7 @@ fläktaggregat, och skjuts nedåt av varmt vatten. Målkvaliteten lägger på
 ytterligare 0,4 °C per steg neråt på kvalitetsskalan.
 
 **Kapacitet** växer med marginalen under startgränsen enligt en mättande kurva
-som når ungefär 90 % vid fyra grader under gränsen.
+som når drygt 90 % fem grader under gränsen.
 
 **Sidodrift** beräknas som tvärvindens hastighet gånger tiden snön hänger i
 luften, där hangtiden är fallhöjden delat med 1,2 m/s. Fläkt och lans räknas var
@@ -217,7 +223,9 @@ hemskärmen och startar då utan adressfält, i eget fönster och med egen ikon.
 Senast hämtade prognosen finns kvar utan täckning, vilket är poängen ute vid
 spåret. Kartrutor och färsk väderdata kräver nät.
 
-Service workern sparar appens egna filer och biblioteken från CDN. Väderdata,
+Service workern sparar appens egna filer och biblioteken från CDN redan när
+den installeras. Biblioteken har låst version och en kontrollsumma
+(`integrity`) i `index.html`; ändras en fil hos CDN:et körs den inte. Väderdata,
 platssökning och kartrutor går alltid mot nätet — det första för att färsk data
 är hela poängen, det sista för att OpenStreetMaps villkor inte tillåter att
 kartrutor cachas i bulk.
@@ -227,8 +235,9 @@ rekommenderar det senare, men filändelsen kräver att servern känner till
 MIME-typen `application/manifest+json`, och det gör inte alla statiska
 webbhotell. `.json` serveras rätt överallt och accepteras av alla webbläsare.
 
-**Vid uppdatering:** höj `VERSION` i `sw.js`. Annars kan besökare som redan
-installerat appen ligga kvar på gammal kod tills cachen töms.
+**Vid uppdatering:** höj `VERSION` i `sw.js` och `APP_VERSION` i `index.html`,
+alltid båda. Annars kan besökare som redan installerat appen ligga kvar på
+gammal kod. `unit.mjs` fäller den som bara höjer den ena.
 
 ## Filer
 
@@ -237,6 +246,8 @@ installerat appen ligga kvar på gammal kod tills cachen töms.
 | `index.html` | Hela appen. Ingen bygg, inga lokala beroenden. |
 | `manifest.json` | Namn, ikoner och fristående läge. |
 | `sw.js` | Offline-cache. |
+| `barmark.json` | Den inmätta marken under snön, ruta för ruta. |
+| `docs/` | Fältinstruktionen för barmarksmätningen och inställningarna för efterberäkningen. |
 | `icon-192.png`, `icon-512.png` | Appikoner. |
 | `icon-maskable-512.png` | Ikon med marginal för Androids runda masker. |
 | `apple-touch-icon.png` | Ikon för iOS hemskärm. |

@@ -217,6 +217,14 @@ inte kod som körs. Fältinstruktionen ligger i `docs/barmarksmatning.md`.
   i localStorage (`snowBareDraft`). Filen har också `nofix`, rutor som kördes
   utan fix, `areas`, områden utan spårgata, och `redo`, ändrad mark. Börja om
   behåller områdena. Mätloggar i `matdata/`, som inte följer med till git.
+- **Utkastet får inte skugga filen.** Fram till version 22 gick utkastet
+  alltid före `barmark.json`: en telefon som läst in ett pass eller ritat ett
+  område fick aldrig nyare barmark, och utkastet skapades även när fel fil
+  valdes. Nu minns utkastet vilken utgåva av filen det byggdes på (`base`,
+  `bareStamp`). Har filen ändrats och utkastet inget eget pass gäller filen,
+  med egna ritade områden kvar; har utkastet ett eget pass står det kvar och
+  appen säger till (`bareAppNewer`). Samma pass (namn och tid) läses inte in
+  två gånger.
 - **Ändrad mark** (`bareRedo`, `redo`): nya pass läggs ihop med gamla som
   medelvärde, så schaktad eller fylld mark måste tas bort innan den mäts om —
   annars drar de gamla rutorna ommätningen halvvägs tillbaka. Området läggs in
@@ -277,6 +285,33 @@ inte kod som körs. Fältinstruktionen ligger i `docs/barmarksmatning.md`.
 - **Kartan utan prognos.** `renderPlan` slutade förut när det inte fanns
   väderdata, så utan nät vid spåret blev kartan tom. Allt som behöver `pt`
   måste klara att den är `null`.
+- **Text utifrån som HTML.** Namnet i en GPX-fil skrevs ut med `innerHTML`
+  och sparades i telefonen, så en specialgjord fil körde kod varje gång
+  kartan ritades. Allt som inte är skrivet i koden — spårnamn, filnamn,
+  söktext, `why` i `barmark.json` — går genom `esc()` innan det blir HTML.
+- **Platsbyte utan nät.** Den gamla platsens prognos stod kvar under den nya
+  platsens namn när hämtningen misslyckades. Alla platsbyten går genom
+  `placeChanged`, som tömmer prognosen om den hör till en annan plats
+  (`dataPlace`). Felraden ligger ovanför flikarna, inte inne i Graf.
+- **Riktningsrådet** ("Vrid N° åt vänster") räknas mot dit kanonen pekar
+  (`plumeShape`), inte mot spårets riktning. Förut var rådet detsamma hur
+  kanonen än stod, och tvärtom för en kanon riktad mot listans ordning.
+- **Varvsömmen i täckningen.** `gunCoverage` går förbi sömmen på en sluten
+  slinga. Sömmen ligger 4 m från brunn 14, där en fläkt "täckte 39 m".
+- **Aggregat ändrar mer än kartan.** Placeras, flyttas eller tas en kanon
+  bort ska `gunsChanged` anropas, så att körfönster och grafer följer med.
+- **En sparad brunnslista tar över för gott.** Är brunnarna desamma som
+  anläggningens sparar `persistWells` därför ingen egen lista. Ersätt
+  brunnarna behåller väderstationen och reserven på brunnens nummer, och
+  Numrera från söder kräver två tryck. Knapparna för att lägga in brunnar
+  ligger hopfällda under Redigera brunnar.
+- **Service workern sparade varje sida som startsida.** Den som öppnade
+  `barmark.json` i webbläsaren fick den som app nästa gång utan nät. Bara
+  `/` och `index.html` sparas som startsida.
+- **Pulsloggen.** `sparbanksparet-20260130.gpx`, en rå klockexport med puls
+  och klockslag, låg publikt i repot utan att användas. Borttagen 28
+  november; den finns kvar i historiken. Lägg aldrig råa klockloggar i
+  repot — de hör hemma i `matdata/`.
 
 ## Testning
 
@@ -310,6 +345,14 @@ minut.
 Annars kan de som installerat appen bli kvar på gammal kod. `unit.mjs` fäller
 den som bara höjer den ena. `APP_VERSION` står under Om appen, så att man kan
 se vilken version telefonen kör.
+
+**Biblioteken har kontrollsumma.** Chart.js, Leaflet och de andra hämtas från
+jsDelivr med låst version, hela sökvägen till filen och `integrity` i
+`index.html`. Samma adresser står i `LIBS` i `sw.js`, som hämtar dem redan
+vid installationen — annars saknas de första gången appen öppnas utan nät,
+och utan Chart.js startar den inte. Byts en version: räkna om summan
+(kommandot står i `index.html`) och ändra på båda ställena. `unit.mjs` fäller
+den som ändrar bara det ena. `barmark.json` ligger i `SHELL` av samma skäl.
 
 En installerad app laddas nästan aldrig om — telefonen håller den vid liv.
 Därför frågar appen efter en ny service worker när den kommer fram på

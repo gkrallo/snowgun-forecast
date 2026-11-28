@@ -1306,6 +1306,228 @@ describe("Barmark", () => {
       assert.deepEqual(a.errors, []);
     } finally { a.close(); }
   });
+
+  /* Granskningen 28 november: utkastet i telefonen gick alltid före appens
+     fil, också när inläsningen misslyckats. */
+
+  // Appen med en egen barmark.json; allt annat som hämtas är väder.
+  const withBarmark = (file, storage = {}) => loadApp({ storage,
+    fetch: async url => okResponse(String(url).includes("barmark.json") ? file : weather(COLD_NIGHT)) });
+
+  test("en fil som inte gick att läsa gör inte barmarken till ett utkast", async () => {
+    reset();
+    await importText(survey({ passes: 2 }));
+    const file = app.get("bareToJson()");
+    const a = await withBarmark(file);
+    try {
+      a.$("tabDepth").click();
+      await a.settle();
+      assert.equal(a.run("bareSource"), "app");
+      await a.win.importBareFiles([{ name: "<b>fel</b>.txt", text: async () => "inget här" }]);
+      assert.equal(a.run("bareSource"), "app", "fel fil vald ska inte ändra något");
+      assert.equal(a.win.localStorage.getItem("snowBareDraft"), null);
+      assert.match(a.$("bareReport").textContent, /<b>fel<\/b>\.txt/, "filnamnet skrivs som text, inte som HTML");
+      assert.deepEqual(a.errors, []);
+    } finally { a.close(); }
+  });
+
+  test("samma pass läses inte in två gånger", async () => {
+    reset();
+    await importText(survey({ passes: 2 }));
+    const before = app.get("[...bareCells.values()].map(c => c.n)");
+    await importText(survey({ passes: 2 }));
+    assert.equal(app.run("bareFiles.length"), 1);
+    assert.deepEqual(app.get("[...bareCells.values()].map(c => c.n)"), before, "rutorna fick dubbel vikt");
+    assert.match(app.$("bareReport").textContent, /finns redan/);
+  });
+
+  test("ett utkast utan eget pass ger vika när appens fil har ändrats", async () => {
+    reset();
+    await importText(survey({ passes: 2 }));
+    const old = app.get("bareToJson()");
+    const area = { pts: [[58.5037, 13.0879], [58.5038, 13.0879], [58.5038, 13.0881]] };
+    const own = { pts: [[58.5047, 13.0879], [58.5048, 13.0879], [58.5048, 13.0881]] };
+    const file = { ...old, areas: [area] };
+    // Utkastet byggdes på den gamla filen och har ett eget ritat område.
+    const a = await withBarmark(file, { snowBareDraft: { ...old, areas: [own], base: "gammal" } });
+    try {
+      a.$("tabDepth").click();
+      await a.settle();
+      assert.deepEqual(a.get("bareAreas.map(x => x.pts[0][0])"), [58.5037, 58.5047], "filens område och det egna");
+      assert.equal(a.run("bareSource"), "draft", "det egna området är inte sparat i appen än");
+      assert.equal(a.run("bareAppNewer"), false);
+    } finally { a.close(); }
+    // Utan något eget alls försvinner utkastet.
+    const b = await withBarmark(file, { snowBareDraft: old });
+    try {
+      b.$("tabDepth").click();
+      await b.settle();
+      assert.equal(b.run("bareSource"), "app");
+      assert.equal(b.run("bareAreas.length"), 1);
+      assert.equal(b.win.localStorage.getItem("snowBareDraft"), null);
+    } finally { b.close(); }
+  });
+
+  test("ett utkast med eget pass står kvar, och säger till när appens fil har mer", async () => {
+    reset();
+    await importText(survey({ passes: 2 }));
+    const old = app.get("bareToJson()");
+    const mine = { ...old, files: [...old.files, { name: "eget.pos", measured: "2026-11-20T10:00", used: 10 }] };
+    const file = { ...old, files: [...old.files, { name: "nytt.pos", measured: "2026-11-21T10:00", used: 10 }] };
+    const a = await withBarmark(file, { snowBareDraft: mine });
+    try {
+      a.$("tabDepth").click();
+      await a.settle();
+      assert.equal(a.run("bareSource"), "draft");
+      assert.deepEqual(a.get("bareFiles.map(f => f.name)"), ["barmark.pos", "eget.pos"]);
+      assert.match(a.$("bareReport").textContent, /Appens barmark har ändrats/);
+    } finally { a.close(); }
+  });
+
+  test("en NMEA-logg med datum får riktig tid, så att Mät om inte slänger den", () => {
+    const cs = s => { let x = 0; for (const ch of s) x ^= ch.charCodeAt(0); return x.toString(16).toUpperCase().padStart(2, "0"); };
+    const n = s => `$${s}*${cs(s)}`;
+    const text = [
+      n("GNRMC,130000.00,A,5830.22686,N,01305.27532,E,0.0,0.0,281126,,,R"),
+      n("GNGGA,130000.00,5830.22686,N,01305.27532,E,4,24,0.6,72.512,M,35.210,M,1.0,0000")
+    ].join("\n");
+    assert.equal(app.get(`parseSurveyLog(${JSON.stringify(text)})`)[0].t, Date.UTC(2026, 10, 28, 13, 0, 0));
+    // Utan datum i loggen: filens ändringstid ger dygnet.
+    const bare = n("GNGGA,130000.00,5830.22686,N,01305.27532,E,4,24,0.6,72.512,M,35.210,M,1.0,0000");
+    assert.equal(app.get(`parseSurveyLog(${JSON.stringify(bare)}, ${Date.UTC(2026, 10, 28, 13, 30)})`)[0].t, Date.UTC(2026, 10, 28, 13, 0, 0));
+  });
+});
+
+/* ------------------------------------------------------------------------
+   Fel som granskningen 28 november hittade i prognosen, kartan och brunnarna.
+   ------------------------------------------------------------------------ */
+describe("Rättat efter granskningen 28 november", () => {
+  const OFFLINE = async () => { throw new Error("offline"); };
+  const gunPopup = a => a.win.__markers.filter(m => m.opts.icon?.className === "gun-icon").pop().popup;
+
+  test("ett spårnamn med HTML i skrivs ut som text", async () => {
+    const app = await loadApp();
+    try {
+      app.run(`saveTrack({ ...BUILTIN_TRACK, source: "import", name: '<img src=x onerror="window.__xss=1">' })`);
+      app.$("tabWind").click();
+      assert.equal(app.$("trackOrigin").querySelector("img"), null, "namnet blev ett element");
+      assert.match(app.$("trackOrigin").textContent, /<img src=x/);
+      assert.equal(app.win.__xss, undefined);
+    } finally { app.close(); }
+  });
+
+  test("strax över målgränsen räcker det till nästa kvalitet, inte till den valda", async () => {
+    const app = await loadApp();
+    try {
+      // Förval: start −2,65, mål för kvalitet 5 −4,65.
+      assert.equal(app.run("achievableQuality(-4.65, 1.5)"), 5);
+      assert.equal(app.run("achievableQuality(-4.55, 1.5)"), 6);
+      const a = app.get(`assess(${JSON.stringify(point(-4.55))})`);
+      assert.equal(a.state, "marginal");
+      assert.match(a.reasons[0], /räcker till kvalitet 6 men ni har valt 5/);
+    } finally { app.close(); }
+  });
+
+  test("platsbyte utan nät tömmer den gamla platsens prognos", async () => {
+    const app = await loadApp({ storage: { snowFavorites: [
+      { id: "spb", name: "Sparbanksspåret", lat: 58.50452, lon: 13.08813 },
+      { id: "arv", name: "Arvika", lat: 59.6547, lon: 12.5903 }] } });
+    try {
+      assert.ok(app.run("series.length") > 100);
+      assert.notEqual(app.$("wbNow").textContent, "–");
+      app.win.fetch = OFFLINE;
+      app.$("favSelect").value = "arv";
+      app.$("favSelect").dispatchEvent(new app.win.Event("change"));
+      await app.settle();
+      assert.equal(app.run("series.length"), 0, "Lidköpings prognos stod kvar under Arvika");
+      assert.equal(app.$("verdictWord").textContent, "Ingen prognos");
+      assert.equal(app.$("wbNow").textContent, "–");
+      assert.equal(app.$("stamp").textContent, "");
+      assert.equal(app.$("windows").children.length, 0);
+      assert.match(app.$("err").textContent, /Ingen kontakt/);
+      // Felraden ska synas från alla flikar, inte bara inne i Graf.
+      assert.equal(app.$("err").closest(".panel"), null);
+    } finally { app.close(); }
+  });
+
+  test("riktningsrådet följer dit kanonen pekar", async () => {
+    // Västlig vind blåser österut. Riktad norrut förs snön åt höger, så
+    // kanonen vrids åt vänster; riktad söderut är det tvärtom.
+    const app = await loadApp({ storage: { snowGunsByTrack: { sparbanksparet: [
+      { id: "f1", type: "fan", lat: 58.5040, lon: 13.0878, aim: 0, dist: 30 }] } } });
+    try {
+      app.$("tabWind").click();
+      assert.match(gunPopup(app), /Vrid \d+° åt vänster/);
+      app.run("guns[0].aim = 180; renderPlan()");
+      assert.match(gunPopup(app), /Vrid \d+° åt höger/);
+      app.run("guns[0].aim = 90; renderPlan()");
+      assert.match(gunPopup(app), /Ingen sidokompensation/, "rakt i medvind finns inget att vrida");
+    } finally { app.close(); }
+  });
+
+  test("täckningen fortsätter förbi varvsömmen vid brunn 14", async () => {
+    const app = await loadApp();
+    try {
+      const cov = no => app.run(`(() => { const w = BUILTIN_WELLS.find(x => x.no === ${no}); return gunCoverage({ type: "fan", lat: w.lat, lon: w.lon }).covered; })()`);
+      assert.ok(cov(14) > 50, `brunn 14 täcker ${Math.round(cov(14))} m`);
+      assert.ok(Math.abs(cov(14) - cov(9)) < 15, "ungefär som på en raksträcka utan söm");
+    } finally { app.close(); }
+  });
+
+  test("en placerad kanon ritar om vindgrafen och körfönstren", async () => {
+    const app = await loadApp();
+    try {
+      app.$("tabWind").click();
+      const cross = () => app.win.__charts.find(c => c.config.data.datasets.some(d => d.label === "Tvärs spåret"))
+        .config.data.datasets.find(d => d.label === "Tvärs spåret").data[0].y;
+      const before = cross();
+      // Mitt på en nord–sydlig raksträcka är västvinden ren tvärvind.
+      app.run("addGun('fan', 58.5040, 13.0878)");
+      assert.notEqual(cross(), before, "vindgrafen visade fortfarande hela spårets tvärvind");
+    } finally { app.close(); }
+  });
+
+  test("banderollen om för varmt visas inte i en marginell timme", async () => {
+    const app = await loadApp();
+    try {
+      app.run("S.quality = 10; series.forEach(d => { d.wb = -2.9; }); fine.forEach(d => { d.wb = -2.9; })");
+      app.$("tabWind").click();
+      assert.equal(app.$("tempBanner").hidden, true, "−2,9 ligger under startgränsen −2,65");
+      app.run("series.forEach(d => { d.wb = -2; }); renderPlan()");
+      assert.equal(app.$("tempBanner").hidden, false);
+    } finally { app.close(); }
+  });
+
+  test("Ersätt brunnarna behåller väderstationen och reserven", async () => {
+    const app = await loadApp();
+    try {
+      app.$("tabWind").click();
+      app.$("btnWellPaste").click();
+      app.$("btnWellApply").click();
+      assert.deepEqual(app.get("wells.filter(w => w.station).map(w => w.no)"), [7]);
+      assert.deepEqual(app.get("wells.filter(w => w.spare).map(w => w.no)"), [20]);
+      // Samma brunnar som anläggningens: ingen egen lista som tar över.
+      assert.equal(JSON.parse(app.win.localStorage.getItem("snowWellsByTrack")).sparbanksparet, undefined);
+      // En flyttad brunn sparas däremot, och märkningen följer med.
+      app.$("btnWellPaste").click();
+      app.$("wellText").value = app.$("wellText").value.replace(/^7 \S+/m, "7 58.503900");
+      app.$("btnWellApply").click();
+      assert.deepEqual(app.get("wells.filter(w => w.station).map(w => w.no)"), [7]);
+      assert.equal(app.$("btnWellReset").hidden, false);
+    } finally { app.close(); }
+  });
+
+  test("Numrera från söder kräver två tryck", async () => {
+    const app = await loadApp();
+    try {
+      app.$("tabWind").click();
+      app.$("btnWellNumber").click();
+      assert.equal(app.run("wells.find(w => w.spare).no"), 20, "ett tryck numrerade om anläggningens brunnar");
+      app.$("btnWellNumber").click();
+      assert.notEqual(app.run("wells.find(w => w.spare).no"), 20);
+      assert.deepEqual(app.win.__native || [], [], "inga inbyggda frågerutor");
+    } finally { app.close(); }
+  });
 });
 
 describe("Mätpass med pucken", () => {
@@ -1543,6 +1765,20 @@ describe("Bibliotek och service worker", () => {
     for (const u of srcs) assert.match(u, /@\d+\.\d+\.\d+/, u);
   });
 
+  test("alla bibliotek har kontrollsumma, och service workern sparar samma adresser", () => {
+    // Utan integrity kör webbläsaren vad CDN:et än skickar. Och står en
+    // adress bara i index.html saknas biblioteket första gången utan nät.
+    const tags = [...HTML.matchAll(/<(?:script|link)[^>]+(?:src|href)="(https:\/\/cdn[^"]+)"[^>]*>/g)];
+    assert.equal(tags.length, 7);
+    for (const [tag, u] of tags) {
+      assert.match(tag, /integrity="sha384-[A-Za-z0-9+/=]{64}"/, u);
+      assert.match(tag, /crossorigin="anonymous"/, u);
+      assert.match(u, /@\d+\.\d+\.\d+\/.+\.(js|css)$/, "hela sökvägen till filen: " + u);
+    }
+    const libs = [...SW.match(/const LIBS = \[([\s\S]*?)\]/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+    assert.deepEqual(libs.sort(), tags.map(t => t[1]).sort());
+  });
+
   test("Hammer.js laddas före zoom-pluginet, annars fungerar varken nyp eller panorering", () => {
     const hammer = HTML.search(/<script[^>]+hammer/i), zoom = HTML.search(/<script[^>]+chartjs-plugin-zoom/);
     assert.ok(hammer >= 0 && hammer < zoom);
@@ -1588,6 +1824,14 @@ describe("Bibliotek och service worker", () => {
   test("service workern sparar startsidan när den hämtas", async () => {
     const nav = loadSw({ ok: true, status: 200, clone() { return this; } });
     assert.deepEqual(await nav("https://gkrallo.github.io/snowgun-forecast/"), ["./index.html"]);
+  });
+
+  test("service workern sparar bara startsidan, inte andra sidor under appens adress", async () => {
+    // Den som öppnade barmark.json i webbläsaren fick filen som app nästa
+    // gång telefonen saknade nät.
+    const nav = loadSw({ ok: true, status: 200, clone() { return this; } });
+    assert.deepEqual(await nav("https://gkrallo.github.io/snowgun-forecast/barmark.json"), []);
+    assert.deepEqual(await nav("https://gkrallo.github.io/snowgun-forecast/index.html?x=1"), ["./index.html"]);
   });
 
   test("service workern sparar inte en felsida som appens startsida", async () => {

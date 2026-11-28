@@ -20,15 +20,22 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<!-- Biblioteken har låst version och en kontrollsumma (integrity). Ändras en
+     fil hos CDN:et vägrar webbläsaren köra den, i stället för att främmande
+     kod körs i appen. Byts en version måste summan räknas om:
+     curl -s ADRESSEN | openssl dgst -sha384 -binary | openssl base64 -A
+     Samma adresser står i LIBS i sw.js; unit.mjs fäller den som ändrar bara
+     på ett ställe. Hela sökvägen till filen anges: paketets korta adress
+     (…/chart.js@4.4.1) ger en fil som CDN:et sätter ihop själv. -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js" integrity="sha384-cVMg8E3QFwTvGCDuK+ET4PD341jF3W8nO1auiXfuZNQkzbUUiBGLsIQUE+b1mxws" crossorigin="anonymous"></script>
 <!-- Hammer.js måste ligga före zoom-pluginet. Utan den fungerar inte nyp-zoom
      på pekskärm, vilket är det enda sättet att zooma på en telefon. -->
-<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js"></script>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js" integrity="sha384-Cs3dgUx6+jDxxuqHvVH8Onpyj2LF1gKZurLDlhqzuJmUqVYMJ0THTWpxK5Z086Zm" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" integrity="sha384-zPzbVRXfR492Sd5D+HydTYCxxgHAfgVO8KERbLlpeH5unsmbAEXrscGUUqLZG9BM" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js" integrity="sha384-oNtu+d18330MVFpltUTve1DatxCkkctlpA2AC3GulbVFOSqhHdDat3qHse/Lbuek" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
 
 <style>
 :root{
@@ -119,7 +126,13 @@ button{font-family:inherit}
 .chartread b{color:var(--ink)}
 .chartread .wbv{color:var(--ice); font-weight:650}
 .chartread .hint{color:var(--ink-faint)}
-.err{color:var(--stop); font-size:.85rem; text-align:center; min-height:18px; margin-top:6px}
+.err{color:var(--stop); font-size:.85rem; text-align:center; margin:6px 0}
+.err:empty{display:none}
+/* Engångsinställningen av brunnar ligger hopfälld: knapparna är till för den
+   som lägger in en ny anläggning, inte för den som kör i natt. */
+.wellsetup{margin-top:9px}
+.wellsetup summary{cursor:pointer; font-size:.82rem; color:var(--ink-dim); padding:4px 0}
+.wellsetup .gunbar{margin-top:4px}
 
 #loading{display:none; position:absolute; inset:0; background:rgba(11,18,32,.75);
   align-items:center; justify-content:center; gap:10px; border-radius:var(--radius); z-index:5}
@@ -261,7 +274,6 @@ button{font-family:inherit}
   padding:6px 8px; border-bottom:1px solid var(--line)}
 .tbl td{padding:6px 8px; border-bottom:1px solid rgba(43,59,87,.5)}
 #btnInstall{display:none; background:#0d5f86; border-color:#1281b3}
-.installtip{font-size:.85rem; background:var(--surface-2); border-radius:10px; padding:11px 13px; margin:12px 0}
 .searchrow{display:flex; gap:8px; margin-top:10px}
 .searchrow input{flex:1; background:var(--surface); color:var(--ink); border:1px solid var(--line);
   padding:9px; border-radius:9px}
@@ -304,6 +316,9 @@ button{font-family:inherit}
 </section>
 
 <div class="windows" id="windows"></div>
+<!-- Felraden ligger ovanför flikarna. Inne i Graf syntes den inte för den som
+     stod på en annan flik när hämtningen misslyckades. -->
+<div class="err" id="err" role="status"></div>
 
 <div class="tabs" role="tablist">
   <button role="tab" id="tabGraph" aria-selected="true" aria-controls="panelGraph">Graf</button>
@@ -327,7 +342,6 @@ button{font-family:inherit}
   </div>
   <div class="chartread" id="chartReadout"><span class="hint">Tryck i grafen för att läsa av en tidpunkt.</span></div>
   <p class="caption">Blå yta = våttemperatur under startgränsen. Pilarna pekar dit vinden blåser. Nyp eller scrolla för att zooma, dra för att panorera.</p>
-  <div class="err" id="err"></div>
 </div>
 
 <div class="panel" id="panelHours" role="tabpanel" hidden>
@@ -377,14 +391,19 @@ button{font-family:inherit}
         <span class="count" id="gunCount"></span>
       </div>
       <div class="gunbar second">
-        <button id="addWell">Placera brunn</button>
-        <button id="btnSurvey">Mät in med GPS</button>
-        <button id="btnWellPaste">Koordinater…</button>
-        <button id="btnWellNumber">Numrera från söder</button>
         <button id="btnWellReset" hidden>Återställ brunnarna</button>
         <button id="btnBuiltin" hidden>Tillbaka till Sparbanksspåret</button>
         <span class="count" id="wellCount"></span>
       </div>
+      <details class="wellsetup">
+        <summary>Redigera brunnar</summary>
+        <div class="gunbar">
+          <button id="addWell">Placera brunn</button>
+          <button id="btnSurvey">Mät in med GPS</button>
+          <button id="btnWellPaste">Koordinater…</button>
+          <button id="btnWellNumber">Numrera från söder</button>
+        </div>
+      </details>
       <p class="plannote" id="trackOrigin"></p>
       <p class="caption" id="planSummary" style="text-align:left; margin-top:10px"></p>
       <button class="btn ghost" id="useWhole" hidden style="margin-top:8px; font-size:.8rem; padding:7px 12px">Använd hela loggen i stället</button>
@@ -584,7 +603,7 @@ button{font-family:inherit}
         <label for="wbModel">Formel för våttemperatur</label>
         <select id="wbModel" style="width:100%; background:var(--bg); color:var(--ink); border:1px solid var(--line); padding:9px; border-radius:9px">
           <option value="psychro">Psykrometrisk med lufttryck (noggrannast)</option>
-          <option value="stull">Stull 2011 (samma som i gamla appen)</option>
+          <option value="stull">Stull 2011 (enklare, räknar för kallt i fuktig luft)</option>
         </select>
         <p class="hint" id="modelDelta"></p>
       </div>
@@ -701,7 +720,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -739,7 +758,10 @@ let hourly = [];      // hela 10-dygnsprognosen, 1 h upplösning
 let fine = [];        // 15-minutersdata för de närmaste dygnen
 let series = [];      // fine + hourly hopslagna, det vi räknar på
 let fetchedAt = null;
-let mainChart = null, windChart = null, wbCanvas = null;
+// Platsen som prognosen i minnet gäller. Byter man plats utan nät stod den
+// gamla platsens prognos annars kvar under den nya platsens namn.
+let dataPlace = null;
+let mainChart = null, windChart = null;
 let mapInstance = null, marker = null;
 let currentRangeHours = 240;
 let hoursSpan = 12;
@@ -747,6 +769,11 @@ let refreshTimer = null;
 
 function num(v, fallback) { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; }
 function safeParse(s, fallback) { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } }
+// Text som kommer utifrån — namnet i en GPX-fil, ett filnamn, en anteckning
+// i barmark.json — får aldrig sättas in som HTML otvättad. Ett spårnamn med
+// <img onerror=…> körde annars sin kod varje gång kartan ritades, och namnet
+// sparas i telefonen. GPX-filer skickas mellan klubbar.
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";"); }
 
 function loadSettings() {
   const stored = safeParse(localStorage.getItem("snowSettings"), {});
@@ -810,13 +837,6 @@ function wetBulbAdj(T, rh, pressure) {
   return Number.isFinite(v) ? v + S.wbOffset : v;
 }
 
-// Daggpunkt — bra att visa, och en snabb kontroll av hur torr luften är.
-function dewPoint(T, rh) {
-  const e = Math.max(0.01, (rh / 100) * saturationVapourPressure(T));
-  const l = Math.log(e / 6.1121);
-  return (257.14 * l) / (18.678 - l);
-}
-
 /* ==========================================================================
    3. PRODUKTIONSMODELL
    --------------------------------------------------------------------------
@@ -859,7 +879,11 @@ function capacity(wb, threshold, waterTemp) {
 function achievableQuality(wb, waterTemp) {
   const margin = S.fanBase - waterOffset(waterTemp) - wb;
   if (margin < 0) return null;
-  return Math.max(1, Math.min(10, Math.round(10 - margin / 0.40)));
+  // Uppåt, inte till närmaste: kvalitet 5 nås först när hela marginalen finns.
+  // Avrundat stod det "räcker till kvalitet 5 men ni har valt 5" så fort
+  // våttemperaturen låg ett par tiondelar över målgränsen. Den lilla
+  // marginalen är för räknefelet i flyttal precis på gränsen.
+  return Math.max(1, Math.min(10, Math.ceil(10 - margin / 0.40 - 1e-9)));
 }
 
 /* ==========================================================================
@@ -924,7 +948,6 @@ function assess(pt) {
   // tabell använder medianen; kartan visar sanningen segment för segment.
   const geo = windGeometry(pt.wind, pt.dir, S.trailBearing);
   geo.crossAbs = wc.median;
-  geo.spread = wc;
   const drift = driftDistance(geo.crossAbs, "fan");
   const fanCap = capacity(pt.wb, th.base, S.waterTemp);
   const lanceCap = capacity(pt.wb, th.lance, S.waterTemp);
@@ -1006,8 +1029,7 @@ function mapBlock(block) {
       wind: block.wind_speed_10m[i],
       gust: block.wind_gusts_10m ? block.wind_gusts_10m[i] : null,
       dir: block.wind_direction_10m[i],
-      wb: wetBulbAdj(temp, rh, pres),
-      dew: dewPoint(temp, rh)
+      wb: wetBulbAdj(temp, rh, pres)
     };
   }).filter(d => Number.isFinite(d.temp));
 }
@@ -1050,6 +1072,7 @@ async function fetchData() {
     fine = newFine;
     series = mergeSeries();
     fetchedAt = Date.now();
+    dataPlace = { lat: place.lat, lon: place.lon };
     cacheSnapshot();
     renderAll();
   } catch (e) {
@@ -1059,6 +1082,8 @@ async function fetchData() {
       setError("Ingen kontakt med vädertjänsten. Visar senast hämtade prognos.");
     } else {
       setError("Ingen kontakt med vädertjänsten. Kontrollera nätet och tryck ↻.");
+      // Utan detta stod "Hämtar väderdata för platsen" kvar för alltid.
+      renderHero();
     }
   } finally {
     if (token === fetchToken) setLoading(false);
@@ -1080,14 +1105,30 @@ function stripped(d) {
 function restoreSnapshot() {
   const c = safeParse(localStorage.getItem("snowCache"), null);
   if (!c || Math.abs(c.lat - place.lat) > 0.01 || Math.abs(c.lon - place.lon) > 0.01) return false;
-  const rehydrate = a => (a || []).map(d => ({ ...d, wb: wetBulbAdj(d.temp, d.rh, d.pressure), dew: dewPoint(d.temp, d.rh) }));
+  const rehydrate = a => (a || []).map(d => ({ ...d, wb: wetBulbAdj(d.temp, d.rh, d.pressure) }));
   hourly = rehydrate(c.hourly);
   fine = rehydrate(c.fine);
   if (!hourly.length) return false;
   series = mergeSeries();
   fetchedAt = c.at;
+  dataPlace = { lat: c.lat, lon: c.lon };
   renderAll();
   return true;
+}
+
+// Efter ett platsbyte. Hör prognosen i minnet till en annan plats töms den,
+// om inte telefonens sparade kopia råkar gälla den nya platsen. Förut stod
+// den gamla platsens besked, körfönster och grafer kvar när hämtningen
+// misslyckades — med stämpeln "hämtad nyss" och de nya koordinaterna.
+function placeChanged() {
+  persistPlace(); populateFavorites(); resolveTrack();
+  if (planMap) planMap._fitted = false;
+  const other = dataPlace && (Math.abs(dataPlace.lat - place.lat) > 0.01 || Math.abs(dataPlace.lon - place.lon) > 0.01);
+  if (other && !restoreSnapshot()) {
+    hourly = []; fine = []; series = []; fetchedAt = null; dataPlace = null;
+    renderAll();
+  }
+  fetchData();
 }
 
 // Byter man formel eller vattentemperatur behöver våttemperaturen räknas om.
@@ -1603,9 +1644,23 @@ function gunCoverage(g) {
   });
   if (idx < 0) return { offset: Infinity, bearing: S.trailBearing, reach: geo.dist, segs: [], covered: 0 };
 
+  // På en sluten slinga fortsätter sträckorna förbi varvsömmen. Utan det
+  // slutade täckningen tvärt där listan tar slut: sömmen på Sparbanksspåret
+  // ligger fyra meter från brunn 14, och en fläkt där "täckte 39 m" mot 60
+  // vid brunnarna runt om.
+  const n = segments.length;
+  const loop = n > 2 && haversine(segments[0].a, segments[n - 1].b) < 2;
+  const within = i => distToSegment(p, segments[i].a, segments[i].b) <= radius;
+  const taken = new Set([idx]);
   const candidates = [segments[idx]];
-  for (let i = idx - 1; i >= 0 && distToSegment(p, segments[i].a, segments[i].b) <= radius; i--) candidates.push(segments[i]);
-  for (let i = idx + 1; i < segments.length && distToSegment(p, segments[i].a, segments[i].b) <= radius; i++) candidates.push(segments[i]);
+  for (const step of [-1, 1]) {
+    for (let k = 1; k < n; k++) {
+      let i = idx + step * k;
+      if (i < 0 || i >= n) { if (!loop) break; i = (i + n) % n; }
+      if (taken.has(i) || !within(i)) break;
+      taken.add(i); candidates.push(segments[i]);
+    }
+  }
 
   // En sträcka räknas inte i sin helhet bara för att dess ena ände ligger
   // nära. Spåret punktas av var fjärde meter och bara de punkter som
@@ -1791,10 +1846,17 @@ function addGun(type, lat, lon) {
     return;
   }
   guns.push({ id: (crypto.randomUUID?.() || String(Date.now() + Math.random())), type, lat: +lat.toFixed(6), lon: +lon.toFixed(6) });
+  gunsChanged();
+}
+
+// Aggregaten avgör vilken tvärvind som gäller, och den går in i körfönstren
+// och graferna också. Förut ritades bara kartan, beskedet och timtabellen om,
+// så vindgrafen under kartan visade hela spårets tvärvind tills nästa
+// hämtning. Huvudgrafen får nya värden utan att zoomen nollställs.
+function gunsChanged() {
   persistGuns();
-  renderPlan();
-  renderHero();
-  renderHours();
+  renderPlan(); renderHero(); renderWindows(); renderHours(); renderWindChart();
+  if (mainChart) onViewChange({ chart: mainChart });
 }
 
 /* ---- brunnar ---- */
@@ -1815,6 +1877,12 @@ function persistWells() {
   const k = trackKey();
   if (!k) return;
   wellStore = wellStore || {};
+  // Är brunnarna på Sparbanksspåret desamma som anläggningens sparas ingen
+  // egen lista. En sparad lista tar över för gott, och då når nya inmätta
+  // lägen i en senare version aldrig den telefonen.
+  const same = k === BUILTIN_TRACK.key && wells.length === BUILTIN_WELLS.length && !wellChanges().length &&
+    BUILTIN_WELLS.every(b => { const w = wells.find(x => x.no === b.no); return w && !!w.station === !!b.station && !!w.spare === !!b.spare; });
+  if (same) { resetBuiltinWells(); return; }
   wellStore[k] = wells;
   localStorage.setItem("snowWellsByTrack", JSON.stringify(wellStore));
 }
@@ -2193,11 +2261,15 @@ function renderPlan() {
     const cross = w ? w.cross : 0;
     const drift = driftDistance(cross, g.type);
     const st = w ? segState(cross, "go", g.type) : null;
-    const across = w ? pt.wind * Math.sin(toRad(normDeg(blowsTo - w.bearing))) : 0;
-    const upwind = across >= 0 ? "vänster" : "höger";
-    const corr = Math.round(aimCorrection(drift.centre, drift.dist));
     const sel = g.id === selectedGunId;
     const plume = plumeShape(g, pt);
+    // Vridningen räknas mot dit kanonen pekar, inte mot spårets riktning.
+    // Förut stod samma "Vrid 18° åt vänster" hur kanonen än stod; riktad
+    // söderut på en sträcka som i listan går norrut blev rådet tvärtom.
+    // Positivt = vinden för snön åt höger om siktet, alltså vrid åt vänster.
+    const side = pt ? plume.driftLen * Math.sin(toRad(normDeg(plume.blowsTo - plume.aim))) : 0;
+    const upwind = side >= 0 ? "vänster" : "höger";
+    const corr = Math.round(aimCorrection(Math.abs(side), plume.dist));
     const col = { go: "#4ade80", marginal: "#fbbf24", stop: "#f87171" }[st] || "#93a4bd";
 
     // Plymen utan vind heldragen, med vind streckad. Skillnaden mellan dem
@@ -2249,7 +2321,7 @@ function renderPlan() {
         ${outOfReach ? `<span style="color:#dc2626">Når inte spåret — flytta ${Math.round(cov.offset - cov.reach)} m närmare eller sikta fritt.</span><br>` : ""}
         ${!pt ? `<span style="color:#93a4bd">Ingen prognos — riktningsrådet kommer när vädret har hämtats.</span>`
           : `Tvärvind ${fmt(cross)} m/s, drift ${Math.round(drift.centre)} m.<br>
-        ${cross < 0.4 ? "Ingen sidokompensation behövs." : `Vrid ${corr}° åt ${upwind}.`}`}
+        ${corr < 1 ? "Ingen sidokompensation behövs." : `Vrid ${corr}° åt ${upwind}, sett i kanonens riktning.`}`}
         <div class="popbtns">
           <a href="#" data-aim="${g.id}">${sel ? "Dölj sikte" : "Provsikta"}</a>
           ${aimed ? `<a href="#" data-reset="${g.id}">Släpp siktet</a>` : ""}
@@ -2262,7 +2334,7 @@ function renderPlan() {
     m.on("dragend", ev => {
       const p = ev.target.getLatLng();
       g.lat = +p.lat.toFixed(6); g.lon = +p.lng.toFixed(6);
-      persistGuns(); renderPlan(); renderHero(); renderHours();
+      gunsChanged();
     });
     m.on("popupopen", ev => {
       const el = ev.popup.getElement();
@@ -2270,7 +2342,7 @@ function renderPlan() {
         e.preventDefault();
         guns = guns.filter(x => x.id !== g.id);
         if (selectedGunId === g.id) selectedGunId = null;
-        persistGuns(); renderPlan(); renderHero(); renderHours();
+        gunsChanged();
       });
       el.querySelector("[data-aim]")?.addEventListener("click", e => {
         e.preventDefault();
@@ -2280,7 +2352,7 @@ function renderPlan() {
       el.querySelector("[data-reset]")?.addEventListener("click", e => {
         e.preventDefault();
         delete g.aim; delete g.dist;
-        persistGuns(); renderPlan(); renderHero(); renderHours();
+        gunsChanged();
       });
     });
   });
@@ -2321,7 +2393,10 @@ function renderPlan() {
   // Kartan svarar på var snön hamnar. Om det inte går att göra snö alls just
   // då är det en annan fråga, och den hör hemma i en egen banderoll.
   const banner = $("tempBanner");
-  const tooWarm = !!pt && base.reasons.some(r => r.includes("våttemp"));
+  // Frågan ställs till siffrorna, inte till texten i skälen: där står ordet
+  // "våttemp" också när timmen bara är marginell, och då sade banderollen
+  // "över startgränsen" om en våttemperatur som låg under den.
+  const tooWarm = !!pt && !(pt.wb <= base.th.base);
   banner.hidden = !tooWarm;
   if (tooWarm) banner.textContent =
     `${sliderOffsetH === 0 ? "Just nu" : dayPrefix(pt.x) + " " + clock(pt.x)} är våttemperaturen ${fmt(pt.wb)} °C, ` +
@@ -2338,9 +2413,9 @@ function renderPlan() {
     ? `${changes.slice(0, 3).join(", ")} och ${changes.length - 3} ändringar till`
     : changes.join(", ");
   $("trackOrigin").innerHTML = builtin
-    ? `Inbyggt spår: <b>${BUILTIN_TRACK.name}</b>, ${(BUILTIN_TRACK.length / 1000).toFixed(1)} km. Kör ni på en annan anläggning — läs in er egen GPX-fil.` +
+    ? `Inbyggt spår: <b>${BUILTIN_TRACK.name}</b>, ${fmt(BUILTIN_TRACK.length / 1000)} km. Kör ni på en annan anläggning — läs in er egen GPX-fil.` +
       (changes.length ? ` <span style="color:var(--warn)">Brunnarna skiljer sig från anläggningens: ${changesTxt}.</span>` : "")
-    : `Eget spår: <b>${track.name || "inläst GPX"}</b>, ${(track.length / 1000).toFixed(1)} km, ${track.pts.length} punkter.`;
+    : `Eget spår: <b>${esc(track.name || "inläst GPX")}</b>, ${fmt(track.length / 1000)} km, ${track.pts.length} punkter.`;
   $("btnWellReset").hidden = !changes.length;
   const nearBuiltin = haversine([place.lat, place.lon], BUILTIN_TRACK.centre) < BUILTIN_RANGE;
   $("btnBuiltin").hidden = builtin;
@@ -2429,8 +2504,11 @@ function renderHero() {
   const hero = $("hero");
   if (!pt) {
     hero.style.setProperty("--edge", "var(--line)");
-    $("verdictWord").textContent = "Ingen data";
-    $("verdictWhy").textContent = "Prognosen täcker inte den här tidpunkten.";
+    $("verdictWord").textContent = series.length ? "Ingen data" : "Ingen prognos";
+    $("verdictWhy").textContent = series.length ? "Prognosen täcker inte den här tidpunkten."
+      : "Ingen prognos för platsen än. Tryck ↻ när du har nät.";
+    // Siffrorna får inte stå kvar från förra platsen eller förra hämtningen.
+    for (const id of ["wbNow", "roAir", "roRh", "roWind", "roCross"]) $(id).textContent = "–";
     return;
   }
   const a = assess(pt);
@@ -2585,13 +2663,22 @@ function chartSource(minTs, maxTs) {
 }
 
 function datasetsFrom(src) {
-  const th = thresholds();
   return [
     src.map(d => ({ x: d.x, y: d.wb })),
     src.map(d => ({ x: d.x, y: d.temp })),
     src.map(d => ({ x: d.x, y: d.wind, dir: d.dir, rh: d.rh, cross: crossStats(d.wind, d.dir).median })),
     src.map(d => ({ x: d.x, y: d.gust }))
   ];
+}
+
+// Axelns etiketter skrivs här och inte av datumbiblioteket, som bara kan
+// engelska utan ett eget språkpaket: tiodygnsgrafen visade "Oct" och "May".
+// Midnatt blir datumet, alla andra klockslag tiden.
+function axisLabel(ts) {
+  const d = new Date(ts);
+  return d.getHours() === 0 && d.getMinutes() === 0
+    ? d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }).replace(".", "")
+    : clock(ts);
 }
 
 function renderMainChart() {
@@ -2616,7 +2703,8 @@ function renderMainChart() {
       interaction: { mode: "index", axis: "x", intersect: false },
       scales: {
         x: { type: "time", time: { minUnit: "hour", tooltipFormat: "EEE d MMM HH:mm", displayFormats: { hour: "HH:mm", day: "d MMM" } },
-             grid: { color: "rgba(43,59,87,.6)" }, ticks: { color: "#93a4bd", maxRotation: 0, font: { size: 10 } } },
+             grid: { color: "rgba(43,59,87,.6)" },
+             ticks: { color: "#93a4bd", maxRotation: 0, font: { size: 10 }, callback: (v, i, ticks) => axisLabel(ticks[i].value) } },
         y: { position: "left", grid: { color: "rgba(43,59,87,.6)" }, ticks: { color: "#93a4bd", font: { size: 10 }, callback: v => v + "°" },
              title: { display: false } },
         y1: { position: "right", grid: { drawOnChartArea: false }, ticks: { color: "#f0b429", font: { size: 10 }, callback: v => v + "" },
@@ -2736,7 +2824,8 @@ function renderWindChart() {
           stop: { type: "line", yMin: S.windStop, yMax: S.windStop, borderColor: "rgba(248,113,113,.5)", borderWidth: 1, borderDash: [3, 3] }
         } },
         tooltip: { backgroundColor: "#0b1220", borderColor: "#2b3b57", borderWidth: 1,
-          callbacks: { label: c => `${c.dataset.label}: ${fmt(c.parsed.y)} m/s` } }
+          callbacks: { title: items => items.length ? `${shortDay(items[0].parsed.x)} ${clock(items[0].parsed.x)}` : "",
+                       label: c => `${c.dataset.label}: ${fmt(c.parsed.y)} m/s` } }
       }
     },
     plugins: [nowLinePlugin]
@@ -2836,7 +2925,7 @@ function renderModelDelta() {
   if (!pt) { el.textContent = ""; return; }
   const psy = wetBulbPsychrometric(pt.temp, pt.rh, pt.pressure);
   const stu = wetBulbStull(pt.temp, pt.rh);
-  el.innerHTML = `Vid dagens förhållanden ger den psykrometriska ${fmt(psy)} °C och Stull ${fmt(stu)} °C — en skillnad på ${fmt(Math.abs(psy - stu))} grader. Stull räknar oftast för kallt vid hög luftfuktighet, vilket gör att appen tidigare visade start något för tidigt.`;
+  el.innerHTML = `Vid dagens förhållanden ger den psykrometriska ${fmt(psy)} °C och Stull ${fmt(stu)} °C — en skillnad på ${fmt(Math.abs(psy - stu))} grader. Stull räknar oftast för kallt vid hög luftfuktighet, och visar då start något för tidigt.`;
 }
 
 /* ==========================================================================
@@ -2911,7 +3000,7 @@ const SVG_DRIFT = `
 <svg viewBox="0 0 560 230" role="img" aria-label="Hur sidvind för snöfanan bort från spåret">
   <line x1="20" y1="196" x2="540" y2="196" stroke="#2b3b57" stroke-width="1"/>
   <rect x="150" y="188" width="150" height="16" rx="3" fill="#e8eef7" opacity=".18"/>
-  <text x="225" y="220" fill="#93a4bd" font-size="10" text-anchor="middle">spåret, 6 m brett</text>
+  <text x="225" y="220" fill="#93a4bd" font-size="10" text-anchor="middle">spåret, 8 m brett</text>
 
   <rect x="34" y="150" width="30" height="46" rx="4" fill="#2b3b57"/>
   <circle cx="49" cy="146" r="11" fill="none" stroke="#3fb9f0" stroke-width="2.5"/>
@@ -2998,7 +3087,7 @@ const INFO = {
   c4: `
     <h3>Vinden är inte bara en siffra</h3>
     <p>Vind gör tre saker samtidigt, och bara en av dem är bra. Den hjälper till att kyla och sprida fanan. Den flyttar snön i sidled. Och när den är byig gör den läggningen ojämn på ett sätt som inte går att kompensera.</p>
-    <div class="figure">${SVG_DRIFT}<p class="figcap">Snön hänger i luften ungefär fallhöjden delat med fallhastigheten, cirka 1,2 m/s för konstsnö. Från åtta meters höjd blir det nästan sju sekunder — och sju sekunder i tre meter per sekund sidvind är över tio meter sidled på ett spår som är sex meter brett. Kastar ni lägre minskar driften proportionellt, och det är det billigaste sättet att rädda en blåsig natt.</p></div>
+    <div class="figure">${SVG_DRIFT}<p class="figcap">Snön hänger i luften ungefär fallhöjden delat med fallhastigheten, cirka 1,2 m/s för konstsnö. Från åtta meters höjd blir det nästan sju sekunder — och sju sekunder i tre meter per sekund sidvind är över tio meter sidled på ett spår som är åtta meter brett. Kastar ni lägre minskar driften proportionellt, och det är det billigaste sättet att rädda en blåsig natt.</p></div>
     <p>Det som ska bära snö är hela spårgatan, inte en smal remsa. Sparbanksspårets gata är ungefär åtta meter och pistas vid god snötillgång som två klassiska spår, en skejtbädd och två spår till. Hela bredden måste alltså ha jämnt djup — en gata som är full på ena sidan och tunn på den andra går inte att preparera till fem banor.</p>
     <p>Det är därför ett längdspår är svårare att snöa än en slalombacke. Ni ska träffa ett band som är några meter brett, inte en femtio meter bred pist. Redan två meter per sekund tvärs spåret flyttar tyngdpunkten i fanan utanför.</p>
 
@@ -3023,13 +3112,13 @@ const INFO = {
 
     <h3>Lägg in spåret från en GPX-fil</h3>
     <p>En enda spårriktning stämmer sällan. Sparbanksspåret svänger genom alla väderstreck: drygt hälften av rundan går ungefär i nord–sydlig led, resten korsar. Samma vind är därför ofarlig på en sträcka och omöjlig på nästa.</p>
-    <p>Sparbanksspåret följer med appen färdigt inlagt, så där behöver ni inte göra något. Kör ni på en annan anläggning: åk en runda med klockan eller telefonen, exportera GPX och läs in filen under <b>Vind &amp; sikte</b>. Appen klipper ut ett varv, förenklar loggen till ett femtiotal punkter och räknar sedan tvärvinden för varje sträcka för sig. Kartan färgar spåret grönt där snön landar innanför spårbredden och rött där den blåser förbi.</p>
+    <p>Sparbanksspåret följer med appen färdigt inlagt, så där behöver ni inte göra något. Kör ni på en annan anläggning: åk en runda med klockan eller telefonen, exportera GPX och läs in filen under <b>Vind &amp; sikte</b>. Appen klipper ut ett varv, förenklar loggen och räknar sedan tvärvinden för varje sträcka för sig. Kartan färgar spåret grönt där snön landar innanför spårbredden och rött där den blåser förbi.</p>
     <p>Ligger platsen ni valt längre än en och en halv mil från Sparbanksspåret döljs det inbyggda spåret, eftersom en karta över Lidköping ovanpå Arvikas väderprognos bara vore vilseledande. Vill ni ändå se hur funktionen fungerar finns knappen att visa det som exempel. Varje spår har sin egen kanonuppställning sparad, så det går att växla mellan anläggningar utan att bygga om.</p>
     <p>Placera sedan ut fläktar och lansar på kartan. Varje aggregat får sitt eget råd utifrån hur spåret ligger just där. Reglaget under kartan spolar fram i prognosen, så ni ser i förväg vilka sträckor som blir omöjliga när vinden vrider vid tvåtiden.</p>
 
     <h3>Var lansarna ställs</h3>
-    <p>En lans sätts sällan mitt i spåret. Den ställs i en sväng eller vid sidan av, och riktas så att plymen faller i spårets längdriktning i stället för tvärs över. Då blir den smala spårbredden inte längre begränsningen — snön lägger sig som ett band längs leden i stället för att behöva träffa en sex meter bred remsa rakt framifrån.</p>
-    <p>Det får två följder som appen numera räknar med. Dels måste lansen stå inom sin räckvidd från spåret: står den elva meter ut och når åtta, hamnar snön i skogskanten oavsett vindriktning. Tryck på aggregatet på kartan så står avstånd och räckvidd där.</p>
+    <p>En lans sätts sällan mitt i spåret. Den ställs i en sväng eller vid sidan av, och riktas så att plymen faller i spårets längdriktning i stället för tvärs över. Då blir den smala spårbredden inte längre begränsningen — snön lägger sig som ett band längs leden i stället för att behöva träffa en åtta meter bred remsa rakt framifrån.</p>
+    <p>Det får två följder som appen räknar med. Dels måste lansen stå inom sin räckvidd från spåret: står den elva meter ut och når åtta, hamnar snön i skogskanten oavsett vindriktning. Tryck på aggregatet på kartan så står avstånd och räckvidd där.</p>
     <p>Dels pekar spåret åt flera håll samtidigt i en sväng. En lans mitt i en kurva täcker kanske trettio meter spår som vrider sig fyrtio grader, och samma vind är då snäll mot ena halvan och elak mot den andra. Appen bedömer därför varje aggregat mot alla sträckor det faktiskt når och visar den värsta, inte den närmaste. Det är den som sätter gränsen för hur länge ni kan låta den stå.</p>
     <div class="note">En sväng är samtidigt det mest förlåtande stället att stå på. Vilken vindriktning som än kommer finns det alltid någon del av bågen som ligger rätt. Det är därför det ofta lönar sig att börja natten i kurvorna och ta raksträckorna när vinden visat var den tänker lägga sig.</div>
 
@@ -3040,7 +3129,7 @@ const INFO = {
     <p>Aggregaten står inte var som helst. De är kopplade till en brunn med vatten och el, och slangen är så lång den är. Sätt ut brunnarna på kartan en gång — tryck på <b>Placera brunn</b> och peka, eller klistra in koordinater under <b>Koordinater…</b> om ni har dem i listform. <b>Numrera från söder</b> sätter nummer ett längst söderut och räknar uppåt.</p>
     <p>För Sparbanksspåret ligger alla tjugo brunnar redan inlagda, med nummer ett längst i söder. Brunn 7 är markerad i gult: den bär styrsystemets väderstation och är givaren att läsa av när ni kalibrerar våttemperaturen. <b>Vindmätaren på samma station är däremot inte tillförlitlig</b> — stationen står i skogen och mäter något annat än den vind som faktiskt bär snön. Använd prognosens vind, inte stationens.</p>
     <p>Brunnarna sitter i kanten på spårgatan med ungefär sextio meters mellanrum. Brunn 20 är en reserv vid schaktytan för träning och tillgänglighetsspår; den är inte inkopplad och föreslås därför aldrig som anslutning.</p>
-    <p>Några brunnar ser ut att ligga en bit från spåret på kartan — 1, 10, 13, 16 och 17. Det beror på att det inspelade varvet bara följer den ena grenen där spåret delar sig, inte på att brunnarna står fel. Vill ni ha kartan helt rätt: åk en runda som täcker alla grenar och läs in den filen i stället.</p>
+    <p>Brunnarna står i kanten på spårgatan, medan spårlinjen är skidåkarnas linje i gatan. De flesta ligger därför två till åtta meter från linjen på kartan. Brunn 17 och 18, längst ner i stora slingan där gatan är som bredast, ligger elva till femton meter ifrån. Det är inte brunnarna som står fel.</p>
     <p>Slanglängden är satt till åtta meter, inte tio. Brunnarna är djupa och slangen går inte att böja tvärt där den kommer upp ur brunnen, så ett par meter försvinner innan den ens ligger på marken. Mät gärna efter nästa gång ni kopplar, och justera under ⚙️ om det blir mer eller mindre.</p>
     <p>Har ni inga koordinater går det att mäta in dem på plats. Tryck <b>Mät in med GPS</b>, ställ er vid brunnen och tryck Mät. Appen samlar positioner under mättiden och viktar ihop dem efter hur säkert varje fix är — ett fix på fem meters noggrannhet väger sexton gånger tyngre än ett på tjugo. Tio sekunder räcker oftast; i tät granskog kan det vara värt tjugo.</p>
     <p>Tre saker sorteras bort automatiskt: det första fixet, som ofta är ett gammalt cachat värde från innan ni gick ut; upprepningar av samma position; och enstaka fix som ligger långt från de andra. Appen visar hur många som användes och hur mycket de spretade. <b>Spridningen mellan fixen säger mer om kvaliteten än telefonens egen noggrannhetssiffra</b>, som brukar vara optimistisk. Ligger den över åtta meter är det värt att mäta om.</p>
@@ -3080,7 +3169,7 @@ const INFO = {
   c6: `
     <h3>Var siffrorna kommer ifrån</h3>
     <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det normalt MET Nordic på kort sikt och en europeisk modell längre fram. Appen hämtar två serier: kvartsvis upplösning för de närmaste dygnen och timvis i tio dygn, och slår ihop dem så att kalkylen har finupplösning så långt den räcker.</p>
-    <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Den tidigare versionen använde Stulls approximation från 2011, som är snabb men räknar upp till en halv grad för kallt när luften är fuktig. Båda finns kvar under ⚙️ om ni vill jämföra mot hur appen betedde sig förut.</p>
+    <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Stulls approximation från 2011 är snabbare men räknar upp till en halv grad för kallt när luften är fuktig. Den finns kvar som alternativ under ⚙️ om ni vill jämföra.</p>
 
     <h3>Vad modellen inte vet</h3>
     <ul>
@@ -3399,9 +3488,7 @@ $("btnSaveMap").onclick = async () => {
   place.lat = +p.lat.toFixed(4); place.lon = +p.lng.toFixed(4);
   if (name) { place.name = name; saveFavorite(name, place.lat, place.lon); }
   else place.name = "Vald plats";
-  persistPlace(); populateFavorites(); resolveTrack();
-  if (planMap) planMap._fitted = false;
-  closeModal("mapModal"); fetchData();
+  closeModal("mapModal"); placeChanged();
 };
 
 $("btnSearch").onclick = async () => {
@@ -3414,7 +3501,7 @@ $("btnSearch").onclick = async () => {
     const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=sv&q=${encodeURIComponent(q)}`);
     const data = await r.json();
     box.innerHTML = "";
-    if (!data.length) { box.innerHTML = `<div class="hit">Inga träffar på "${q}"</div>`; return; }
+    if (!data.length) { box.innerHTML = `<div class="hit">Inga träffar på "${esc(q)}"</div>`; return; }
     data.forEach(p => {
       const d = document.createElement("div");
       d.className = "hit";
@@ -3435,9 +3522,7 @@ $("favSelect").onchange = () => {
   const f = selectedFavorite();
   if (!f) return;
   place = { lat: f.lat, lon: f.lon, name: f.name };
-  persistPlace(); populateFavorites(); resolveTrack();
-  if (planMap) planMap._fitted = false;
-  fetchData();
+  placeChanged();
 };
 
 // Bugg i gamla versionen: kontrollen gjordes efter splice och läste därför av
@@ -3452,9 +3537,7 @@ $("btnDelFav").onclick = async () => {
   localStorage.setItem("snowFavorites", JSON.stringify(favorites));
   if (wasCurrent) {
     place = { lat: favorites[0].lat, lon: favorites[0].lon, name: favorites[0].name };
-    persistPlace(); populateFavorites(); resolveTrack();
-    if (planMap) planMap._fitted = false;
-    fetchData();
+    placeChanged();
   } else populateFavorites();
 };
 
@@ -3519,8 +3602,12 @@ document.addEventListener("visibilitychange", () => {
 
 /* --- planeringskartan --- */
 
-$("gpxInput").onchange = e => handleGpxFile(e.target.files[0]);
-$("gpxInput2").onchange = e => handleGpxFile(e.target.files[0]);
+// Fältet töms efter varje val. Annars händer ingenting när samma fil väljs
+// igen — till exempel efter Tillbaka till Sparbanksspåret, där rutan lovar
+// att uppställningen finns kvar "om du läser in samma fil igen".
+const pickGpx = e => { const f = e.target.files[0]; e.target.value = ""; handleGpxFile(f); };
+$("gpxInput").onchange = pickGpx;
+$("gpxInput2").onchange = pickGpx;
 
 $("timeSlider").oninput = e => { sliderOffsetH = +e.target.value; renderPlan(); };
 
@@ -3538,10 +3625,15 @@ function armAdd(type) {
 $("addFan").onclick = () => armAdd("fan");
 $("addLance").onclick = () => armAdd("lance");
 $("addWell").onclick = () => armAdd("well");
+// Två tryck. Med ett numrerades anläggningens brunnar om direkt: reserven,
+// som står mellan brunn 6 och 7, blev nummer 7 och resten sköts ett steg.
 $("btnWellNumber").onclick = () => {
   if (!wells.length) return setPlanNote("Inga brunnar utsatta ännu.");
-  renumberWellsFromSouth();
-  setPlanNote(`Numrerade om ${wells.length} brunnar från söder till norr.`);
+  const done = armConfirm($("btnWellNumber"), "Ja, numrera om", () => {
+    renumberWellsFromSouth();
+    setPlanNote(`Numrerade om ${wells.length} brunnar från söder till norr.`);
+  });
+  if (!done) setPlanNote("Tryck en gång till. Alla brunnar får nya nummer efter läge, med nummer ett längst i söder.");
 };
 $("btnSurvey").onclick = () => {
   $("surveyNo").value = (wells.reduce((m, w) => Math.max(m, w.no), 0) || 0) + 1;
@@ -3568,7 +3660,14 @@ $("btnWellCancel").onclick = () => closeModal("wellModal");
 $("btnWellApply").onclick = () => {
   const parsed = parseWellText($("wellText").value);
   if (!parsed.length) { $("wellParseNote").textContent = "Hittade inga koordinater att spara."; return; }
-  wells = parsed;
+  // Väderstationen på brunn 7 och reservmärkningen på brunn 20 står inte i
+  // texten. De följer brunnens nummer; förut försvann de så fort listan
+  // ersattes, och reserven föreslogs som inkoppling.
+  const old = new Map(wells.map(w => [w.no, w]));
+  wells = parsed.map(w => {
+    const o = old.get(w.no);
+    return o ? { ...w, ...(o.station ? { station: true } : {}), ...(o.spare ? { spare: true } : {}) } : w;
+  });
   persistWells(); closeModal("wellModal"); renderPlan();
   setPlanNote(`Läste in ${wells.length} brunnar.`);
 };
@@ -3612,7 +3711,7 @@ $("clearGuns").onclick = () => {
   const n = guns.length;
   const done = armConfirm($("clearGuns"), `Ja, ta bort alla ${n}`, () => {
     guns = []; selectedGunId = null;
-    persistGuns(); renderPlan(); renderHero(); renderHours();
+    gunsChanged();
     setPlanNote(`Tog bort ${n} aggregat.`);
   });
   if (!done) setPlanNote("Tryck en gång till för att ta bort alla. Ett enskilt aggregat tar du bort genom att trycka på det på kartan.");
@@ -3715,9 +3814,11 @@ function nmeaOk(line) {
   return x === parseInt(line.slice(star + 1, star + 3), 16);
 }
 
-function parseSurveyLog(text) {
+// `modified` är filens ändringstid, om den är känd. Den används bara för en
+// NMEA-logg som saknar datum.
+function parseSurveyLog(text, modified) {
   const pts = [];
-  let lastTod = null, dayShift = 0;
+  let lastTod = null, dayShift = 0, nmeaDay = null;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line[0] === "%") continue;
@@ -3728,14 +3829,19 @@ function parseSurveyLog(text) {
       if (type === "GST" && pts.length && pts[pts.length - 1].tag === f[1]) {
         pts[pts.length - 1].sdu = parseFloat(f[8]);
       } else if (type === "GGA" && f[6] && f[6] !== "0") {
-        // Bara klockslag i GGA. Tiden används bara för ordning och längd,
-        // så ett passerat midnatt räcker att hantera.
+        // Bara klockslag i GGA; datumet kommer ur RMC eller ZDA nedan.
         const tod = (+f[1].slice(0, 2) * 3600 + +f[1].slice(2, 4) * 60 + parseFloat(f[1].slice(4))) * 1000;
         if (lastTod !== null && tod < lastTod - 43200000) dayShift += 86400000;
         lastTod = tod;
         pts.push({ t: tod + dayShift, lat: nmeaDeg(f[2], f[3]), lon: nmeaDeg(f[4], f[5]),
                    h: parseFloat(f[9]) + (parseFloat(f[11]) || 0), q: { 4: 1, 5: 2 }[f[6]] || 5,
-                   sdu: null, tag: f[1] });
+                   sdu: null, tag: f[1], nmea: true });
+      } else if (nmeaDay === null && (type === "RMC" || type === "ZDA")) {
+        // Dygnet loggen började: RMC har ddmmåå i fält 9, ZDA dag, månad, år.
+        const d = type === "RMC" ? /^(\d\d)(\d\d)(\d\d)$/.exec(f[9] || "") : null;
+        const day = d ? Date.UTC(2000 + +d[3], +d[2] - 1, +d[1])
+          : type === "ZDA" && +f[4] > 2000 ? Date.UTC(+f[4], +f[3] - 1, +f[2]) : NaN;
+        if (Number.isFinite(day)) nmeaDay = day - dayShift;
       }
       continue;
     }
@@ -3748,6 +3854,18 @@ function parseSurveyLog(text) {
     const lat = +f[2], lon = +f[3], h = +f[4], q = +f[5];
     if (!Number.isFinite(t) || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !Number.isFinite(h)) continue;
     pts.push({ t, lat, lon, h, q, sdu: f.length > 9 ? +f[9] : null });
+  }
+  /* NMEA-punkterna får riktig tid. Förut var tiden millisekunder sedan
+     midnatt, och jämförd med datumet i ett Mät om-område räknades hela
+     loggen som äldre än schaktningen — ommätningen slängdes. Saknar loggen
+     datum antas den ha slutat när filen senast ändrades. Vet vi inte det
+     heller står klockslaget kvar, och addSurvey låter då punkterna gälla. */
+  const nm = pts.filter(p => p.nmea);
+  if (nm.length) {
+    let day = nmeaDay;
+    if (day === null && Number.isFinite(modified))
+      day = Math.floor((modified + 3600000 - nm[nm.length - 1].t) / 86400000) * 86400000;
+    if (day !== null) for (const p of nm) p.t += day;
   }
   return pts.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon) && Number.isFinite(p.h));
 }
@@ -3843,7 +3961,10 @@ function addSurvey(pts, cal) {
     if (p.t <= cal.from || p.t >= cal.to) continue;
     const [x, y] = bareXY(p.lat, p.lon);
     const gx = Math.floor(x / BARE_CELL), gy = Math.floor(y / BARE_CELL);
-    if (redo.some(r => p.t < r.t && r.inside(gx, gy))) { stale++; continue; }
+    // En tid före år 2000 är ett klockslag utan datum (NMEA utan RMC). Den
+    // går inte att jämföra med "since", och den som läser in en logg i ett
+    // Mät om-område har nästan säkert just mätt om det.
+    if (p.t > 9e11 && redo.some(r => p.t < r.t && r.inside(gx, gy))) { stale++; continue; }
     if (p.q !== 1 || (Number.isFinite(p.sdu) && p.sdu > 0.05)) {
       rejected++;
       bareNoFix.set(bareKey(gx, gy), { gx, gy });
@@ -3871,8 +3992,8 @@ const BARE_SPAN = 10;        // m — längre mellanrum räknas inte fram
 // Upp hit är det gata som behöver en utfyllnad: längst ner i stora slingan
 // är gatan 15–20 m bred. Längre glipor är oftast skog mellan två ben.
 const BARE_SPAN_MAX = 20;    // m
-// Brunnarnas lägen är inte inmätta med pucken, så kanten får ligga en bit
-// ifrån innan den räknas som okörd.
+// Brunnarna står i gatans kant, och locken är inmätta på någon meter när.
+// Kanten får därför ligga en bit ifrån innan den räknas som okörd.
 const BARE_WELL_EDGE = 5;    // m
 // Minsta uppdrag. Passet 11 november gav ett tjugotal fixlösa bitar på fem
 // till tio meter längs kanterna, med fix strax före och efter; som egna
@@ -4126,21 +4247,69 @@ function bareFromJson(j) {
   return true;
 }
 
+/* Utkastet minns vilken utgåva av appens fil det byggdes på (`base`). Förut
+   gick utkastet alltid före filen: en telefon som en gång läst in ett pass
+   eller ritat ett område fick aldrig nyare barmark, hur många pass som än
+   lades ut, förrän någon tryckte Börja om. */
+let bareBase = null;            // avtrycket av appens fil som utkastet bygger på
+let bareAppNewer = false;       // appens fil har ändrats, men utkastet har ett eget pass
+
+function bareStamp(j) {
+  if (!j || !Array.isArray(j.cells)) return null;
+  const s = JSON.stringify([j.files || [], j.cells.length, j.areas || [], j.redo || []]);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + "-" + s.length;
+}
+const bareSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const bareFileId = f => `${f?.name}|${f?.measured}`;
+
 function saveBareDraft() {
-  try { localStorage.setItem("snowBareDraft", JSON.stringify(bareToJson())); }
+  try { localStorage.setItem("snowBareDraft", JSON.stringify({ ...bareToJson(), base: bareBase })); }
   catch { setBareNote("Telefonens lagring räckte inte till. Spara barmarken som fil innan du stänger appen."); }
 }
 
 async function loadBare() {
   if (bareLoaded) return;
   bareLoaded = true;
-  if (bareFromJson(safeParse(localStorage.getItem("snowBareDraft"), null))) bareSource = "draft";
-  else {
-    try {
-      const r = await fetch("./barmark.json", { cache: "no-cache" });
-      if (r.ok && bareFromJson(await r.json())) bareSource = "app";
-    } catch { /* ingen fil i appen än */ }
+  bareAppNewer = false; bareBase = null;
+  const draft = safeParse(localStorage.getItem("snowBareDraft"), null);
+  let app = null;
+  try {
+    const r = await fetch("./barmark.json", { cache: "no-cache" });
+    if (r.ok) app = await r.json();
+  } catch { /* ingen fil i appen än, eller inget nät */ }
+  const appOk = !!app && app.format === BARE_FORMAT && Array.isArray(app.cells);
+  const draftOk = !!draft && draft.format === BARE_FORMAT && Array.isArray(draft.cells);
+  const stamp = appOk ? bareStamp(app) : null;
+
+  if (!draftOk) {
+    if (appOk && bareFromJson(app)) { bareSource = "app"; bareBase = stamp; }
+    return;
   }
+  // Ingen fil att jämföra med (inget nät), eller filen är den utkastet
+  // byggdes på: utkastet gäller som det är.
+  if (!appOk || draft.base === stamp) {
+    bareFromJson(draft); bareSource = "draft"; bareBase = draft.base ?? null;
+    return;
+  }
+  // Appens fil har ändrats sedan utkastet gjordes. Har utkastet inget eget
+  // pass gäller filen, och det enda som följer med är egna ritade områden.
+  const appFiles = new Set((app.files || []).map(bareFileId));
+  const ownPass = (draft.files || []).some(f => !appFiles.has(bareFileId(f)));
+  if (ownPass) {
+    bareFromJson(draft); bareSource = "draft"; bareBase = draft.base ?? null;
+    // Varnar bara när filen har något utkastet saknar: ett pass eller ett
+    // ändrat Mät om-område. Äldre utkast saknar `base` och hamnar alltid här.
+    const mine = new Set((draft.files || []).map(bareFileId));
+    bareAppNewer = (app.files || []).some(f => !mine.has(bareFileId(f))) || !bareSame(app.redo || [], draft.redo || []);
+    return;
+  }
+  const extra = (Array.isArray(draft.areas) ? draft.areas : [])
+    .filter(a => Array.isArray(a?.pts) && a.pts.length >= 3 && !(app.areas || []).some(b => bareSame(a.pts, b.pts)));
+  bareFromJson(app); bareBase = stamp;
+  if (extra.length) { bareAreas.push(...extra); bareSource = "draft"; saveBareDraft(); }
+  else { bareSource = "app"; localStorage.removeItem("snowBareDraft"); }
 }
 
 async function openBare() { await loadBare(); renderBare(); }
@@ -4150,20 +4319,31 @@ function bareChanged() { bareSource = "draft"; saveBareDraft(); }
 
 async function importBareFiles(files) {
   const notes = [];
+  let added = 0;
   for (const file of files) {
-    const pts = parseSurveyLog(await file.text());
+    const name = esc(file.name);
+    const pts = parseSurveyLog(await file.text(), file.lastModified);
     if (pts.length < 50) {
-      notes.push(`<b>${file.name}</b>: hittade inga positioner. Spara .pos-filen med latitud, longitud och höjd i grader, eller använd puckens NMEA-logg.`);
+      notes.push(`<b>${name}</b>: hittade inga positioner. Spara .pos-filen med latitud, longitud och höjd i grader, eller använd puckens NMEA-logg.`);
       continue;
     }
     const cal = calibrateSurvey(findStillPeriods(pts), pts);
-    if (cal.error) { notes.push(`<b>${file.name}</b>: ${cal.error}`); continue; }
+    if (cal.error) { notes.push(`<b>${name}</b>: ${esc(cal.error)}`); continue; }
+    // Samma pass en gång till skulle få dubbel vikt i varje ruta, och ett
+    // pass som lagts mot barmarken med en annan antennhöjd (16 november)
+    // skulle dras tillbaka mot kalibreringens värde.
+    const measured = new Date(pts[0].t).toISOString().slice(0, 16);
+    if (bareFiles.some(f => f.name === file.name && f.measured === measured)) {
+      notes.push(`<b>${name}</b>: passet finns redan i barmarken och lästes inte in igen.`);
+      continue;
+    }
     const r = addSurvey(pts, cal);
     const fixShare = pts.filter(p => p.q === 1).length / pts.length;
-    bareFiles.push({ name: file.name, measured: new Date(pts[0].t).toISOString().slice(0, 16),
+    bareFiles.push({ name: file.name, measured,
                      antennaHeight: +cal.antennaHeight.toFixed(3),
                      drift: cal.drift === null ? null : +cal.drift.toFixed(3), used: r.used });
-    const lines = [`<b>${file.name}</b>: ${r.used} punkter i rutnätet, ${Math.round(fixShare * 100)} % fix.`,
+    added++;
+    const lines = [`<b>${name}</b>: ${r.used} punkter i rutnätet, ${Math.round(fixShare * 100)} % fix.`,
                    `Antennhöjd ${fmt(cal.antennaHeight * 100)} cm.`];
     if (cal.drift !== null) lines.push(Math.abs(cal.drift) > 0.03
       ? `<span style="color:var(--warn)">Antennhöjden i slutet skiljer ${fmt(cal.drift * 100)} cm från början — fästet kan ha rört sig, eller så fick någon av stunderna fel fix.</span>`
@@ -4172,7 +4352,9 @@ async function importBareFiles(files) {
     cal.warnings.forEach(w => lines.push(`<span style="color:var(--warn)">${w}</span>`));
     notes.push(lines.join(" "));
   }
-  if (bareFiles.length) { bareSource = "draft"; saveBareDraft(); }
+  // Bara när något faktiskt lades till. Förut blev barmarken ett utkast
+  // också när fel fil valdes, och sedan gick utkastet före appens fil.
+  if (added) { bareSource = "draft"; saveBareDraft(); }
   renderBare(notes);
 }
 
@@ -4261,6 +4443,8 @@ function renderBare(notes = []) {
     `${r.cells} rutor, ${m2(r.cells)} m², från ${bareFiles.length} pass. ` +
     (bareSource === "draft" ? "Inläst på den här enheten och inte sparat i appen än." : "Sparad i appen.");
   const lines = [...notes];
+  if (bareAppNewer) lines.push(`<span style="color:var(--warn)">Appens barmark har ändrats sedan det här lästes in, och det syns inte här. ` +
+    `Spara barmarken som fil och skicka den, eller tryck Börja om för att få appens.</span>`);
   lines.push(`${m2(r.cells)} m² uppmätt och ${m2(r.interp)} m² framräknat mellan linjerna.` +
     (r.sparse ? ` <span style="color:var(--warn)">${m2(r.sparse)} m² ligger för långt från körda linjer för att räknas fram.</span>` : ""));
   if (r.missions.length) lines.push(`<b>${r.missions.length} uppdrag</b> kvar — se fliken Uppdrag.`);
@@ -4291,7 +4475,11 @@ $("bareClear").onclick = () => {
     bareCells = new Map(); bareNoFix = new Map(); bareAreas = []; bareRedo = []; bareFiles = [];
     bareSource = null; bareLoaded = false; bareFitted = false; taskFitted = false;
     await loadBare();
-    if (areas.length && !bareAreas.length) { bareAreas = areas; bareChanged(); }
+    // De egna områden som appens fil inte redan har läggs till. Förut kom de
+    // bara med om filen saknade områden helt, och den har fyra sedan 12
+    // november — ett femte, ritat här, försvann.
+    const own = areas.filter(a => !bareAreas.some(b => bareSame(a.pts, b.pts)));
+    if (own.length) { bareAreas.push(...own); bareChanged(); }
     renderBare();
   });
 };
@@ -4339,7 +4527,7 @@ function renderTasks() {
     : "Inga uppdrag kvar — barmarken är hel så långt den är körd.";
   $("taskList").innerHTML = r.missions.map((m, i) =>
     `<li><button type="button" data-task="${i}"><span class="tasknum tk-${m.kind}">${i + 1}</span>` +
-    `<span><b>${TASK_KIND[m.kind]}.</b> ${m.text}</span></button></li>`).join("");
+    `<span><b>${TASK_KIND[m.kind]}.</b> ${esc(m.text)}</span></button></li>`).join("");
   $("taskList").querySelectorAll("[data-task]").forEach(b => {
     b.onclick = () => {
       const m = r.missions[+b.dataset.task];
@@ -4379,7 +4567,7 @@ function drawTasks(r) {
   bareRedo.forEach(a => L.polygon(a.pts, REDO_STYLE).addTo(taskLayer));
   if (!taskDraw) r.missions.forEach((m, i) => L.marker([m.lat, m.lon], {
     icon: L.divIcon({ className: "task-pin tk-" + m.kind, html: String(i + 1), iconSize: [22, 22], iconAnchor: [11, 11] })
-  }).bindTooltip(m.text).addTo(taskLayer));
+  }).bindTooltip(esc(m.text)).addTo(taskLayer));
   if (box && !taskFitted) { taskMap.fitBounds(box, { padding: [20, 20] }); taskFitted = true; }
   drawTaskDraft();
   drawTaskWhere();
@@ -4421,7 +4609,7 @@ $("taskDrawDone").onclick = () => {
   bareAreas.push({ pts: taskDraw });
   taskDraw = null;
   bareChanged();
-  setTaskNote("Området är sparat på den här enheten. Tryck Spara barmark som fil och skicka filen, så kommer det med i appen för alla.");
+  setTaskNote("Området är sparat på den här enheten. Tryck Spara barmark som fil och skicka filen till den som sköter appen, så kommer området med för alla.");
   renderTasks();
 };
 
@@ -4798,7 +4986,7 @@ async function connectPuck() {
     });
     renderPuck();
   } catch (e) {
-    $("btStatus").textContent = e.name === "NotFoundError" ? "Ingen pucke vald."
+    $("btStatus").textContent = e.name === "NotFoundError" ? "Ingen puck vald."
       : `Kunde inte ansluta (${e.message}). Står pucken på BLE under System Configuration → Bluetooth Protocol?`;
   }
 }
@@ -4869,10 +5057,6 @@ window.addEventListener("appinstalled", () => {
   installPrompt = null;
   $("btnInstall").style.display = "none";
 });
-
-function isStandalone() {
-  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-}
 
 /* ==========================================================================
    12. START
