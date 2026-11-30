@@ -136,6 +136,57 @@ spår är inläst. Graferna räknade en gång mot den och visade noll tvärvind 
 Sparbanksspåret när verkligheten var nära tre m/s. Bäringsprofilen cachas —
 allt som ändrar spår, kanoner eller `S` ska anropa `invalidateWindProfile`.
 
+## Långtidsprognosen
+
+Byggd 30 november 2026 (version 25–28) efter ett förslag utifrån. Bedömningen,
+med vad som provades mot Open-Meteo och varför delar av förslaget släpptes,
+ligger i `matdata/bedomning-langtidsprognos.md` (bara på Kristians dator).
+Syftet: när det är lite kyla i närtid vill snögruppen se längre fram för att
+planera hur offensiva de ska vara med pistning och vattenpåfyllnad.
+
+- **16 dygn hämtas, 10 räknas.** `FORECAST_DAYS` styr hämtningen (Open-Meteo
+  ger i regel 15, där ECMWF slutar), `WINDOW_DAYS` beskedet, körfönstren och
+  gränsen för den grå "osäkrare"-ytan i grafen. Körfönster efter dygn 10 visas
+  inte med flit — en enda prognoskörning så långt fram lovar ingenting.
+- **Grafens linje är `best_match`.** För Norden är det MET Nordic (1 km) i 2,5
+  dygn och sedan exakt ECMWF:s huvudprognos (9 km). Skarven görs hos
+  Open-Meteo; bygg ingen egen skarv mellan två källor.
+- **Kyla framåt** (`renderOutlook`, hopfälld under körfönstren): närmaste 3
+  dygnen ur appens prognos, dygn 4–10 och 11–15 ur ECMWF:s ensemble
+  (`ecmwf_ifs025`, 51 varianter, 15 dygn). ICON:s ensemble räcker bara 7,5
+  dygn. Kortet visar median, P10–P90 och andelen varianter med minst 12 kalla
+  timmar i sträck. "Kalla timmar", inte "körtimmar": vinden räknas inte där.
+- **Varje variant går genom `wetBulbAdj`.** Open-Meteos färdiga
+  `wet_bulb_temperature_2m` beter sig som Stull — 0,26 grader kallare än
+  appens i median, upp till 0,7 — och går förbi kalibreringen. Använd den inte.
+- **Ensemblen tas var tredje timme** (`ENS_STEP_H`, jämna UTC-timmar), varje
+  värde står för tre timmar. ECMWF räknar var tredje, efter sex dygn var sjätte
+  timme; timmarna emellan är Open-Meteos utfyllnad. Sparkopian blir ca 75 kB i
+  stället för 0,7 MB.
+- **Ensemblen och månadsprognosen hämtas efter beskedet**, var för sig, med
+  egna brickor (`ensToken`, `weeksToken`) som `fetchToken`. Misslyckas de syns
+  bara mindre under Kyla framåt — aldrig en felrad, aldrig ett påverkat
+  besked. Ensemblen hämtas högst var tredje timme (`ENS_MAX_AGE`, den kostar 16
+  anrop av Open-Meteos gratiskvot på 10 000 om dygnet), månadsprognosen var
+  tolfte. Sparkopior per plats: `snowEnsemble`, `snowWeeks`.
+- **Banden i grafen** (P25–P75 mörkt, P10–P90 ljust, från dygn 3) ritas av
+  `bandPlugin`, inte som datasets. Som kurvor parade Chart.js ihop grafens
+  timmar med bandets tre-timmarssteg och avläsningen kunde visa fel tid.
+  Ytterbandet kom till för att linjen låg utanför mittenhälften i 71 % av
+  tidpunkterna och det såg ut som ett fel; det är det inte (förklaras i
+  infotexten).
+- **Veckorna därefter** ur säsongs-API:t med `weekly=temperature_2m_anomaly`.
+  Det dagliga `daily=temperature_2m_anomaly` finns inte — anropet ger fel.
+  Bara riktning, gräns strikt mer än ±0,5 grader. Jämför aldrig modellens
+  medeltemperatur med egna normaler: den är inte justerad för platsen.
+  Lidköpings SMHI-station saknar dessutom data 1981–2024.
+- **Ordet "körning" används inte i det som syns** om prognoser. I appen
+  betyder köra att köra kanonerna; "18 av 51 körningar" lästes som
+  snöproduktion. Det heter "varianter av prognosen". `unit.mjs` fäller den som
+  skriver "körning" i Kyla framåt.
+- **Källan ska stå i appen**: Open-Meteo (CC BY 4.0) och ECMWF för
+  ensemblen, i infotexten "Var siffrorna kommer ifrån". Licensen kräver det.
+
 ## Snödjup och barmark
 
 Snödjup = snöyta − barmark, ruta för ruta. Fliken **Snödjup** har än så länge
@@ -342,7 +393,9 @@ inmätningen med simulerade fix, inklusive ett cachat startfix och ett grovt
 felaktigt.
 
 `node unit.mjs` kontrollerar siffrorna: våttemperatur, startgränser, drift,
-körfönster, varvdetektering, täckning, brunnar, lagring och service worker.
+körfönster, varvdetektering, täckning, brunnar, lagring, Kyla framåt
+(ensemblen, banden, veckorna) och service worker. Den påhittade hämtningen
+svarar med `weather()`, `ensembleData()` eller `weeklyData()` efter adressen.
 Ska också gå igenom före varje commit. Tester märkta KÄNT FEL visas som
 "todo" och fäller inte körningen — ta bort markeringen när felet är rättat.
 

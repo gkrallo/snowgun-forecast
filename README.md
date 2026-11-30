@@ -16,6 +16,16 @@ Körfönstren högst upp listar sammanhängande perioder de närmaste tio dygnen
 våttemperatur, vind och sidodrift håller sig inom gränserna. Gula fönster är
 marginella, gröna är trygga.
 
+**Längre fram — hur offensiva ska vi vara?**
+Rutan *Kyla framåt* under körfönstren räknar kalla timmar (våttemperatur under
+startgränsen, vinden oräknad) i tre perioder: närmaste tre dygnen ur appens
+prognos, dygn 4–10 och 11–15 ur ECMWF:s 51 varianter av prognosen. Varje kort
+visar det mest troliga antalet timmar, spannet för åtta av tio varianter och
+chansen till minst tolv kalla timmar i sträck. Under korten står veckorna
+därefter ur ECMWF:s månadsprognos, bara som riktning: kallare, nära eller
+varmare än normalt. Grafen går att visa femton dygn fram, med två blå band
+som visar hur varianterna sprider sig.
+
 **I stunden — måste vi stoppa i natt?**
 Fliken *Timmar* visar kvartsvis upplösning de närmaste sex timmarna och
 timvis därefter, med färgmarkering per rad. Där syns när våttemperaturen kryper
@@ -206,11 +216,27 @@ Kartrutor cachas inte av service workern, varken Esris eller OSM:s.
 
 ## Väderdata
 
-[Open-Meteo](https://open-meteo.com/), fri icke-kommersiell användning. Två
-anrop slås ihop: kvartsvis upplösning i tre dygn och timvis i tio dygn.
+[Open-Meteo](https://open-meteo.com/), fri icke-kommersiell användning,
+licens CC BY 4.0. Ensemblen och månadsprognosen bygger på data från
+[ECMWF](https://www.ecmwf.int/).
 
-Hämtade fält: `temperature_2m`, `relative_humidity_2m`, `wind_speed_10m`,
-`wind_gusts_10m`, `wind_direction_10m`, `surface_pressure`.
+| Anrop | Vad | När |
+| --- | --- | --- |
+| `api.open-meteo.com/v1/forecast` | Kvartsvärden i tre dygn och timvärden 16 dygn fram (i regel femton), `models=best_match`. För Norden MET Nordic de första 2,5 dygnen, sedan ECMWF:s huvudprognos. Två anrop som slås ihop. | Vid start, var femtonde minut och när appen kommer fram efter tjugo minuter. |
+| `ensemble-api.open-meteo.com/v1/ensemble` | ECMWF:s ensemble, `ecmwf_ifs025`: 51 varianter i 15 dygn. Kostar 16 anrop av gratiskvoten. | Efter prognosen, högst var tredje timme. |
+| `seasonal-api.open-meteo.com/v1/seasonal` | Veckomedlets avvikelse från det normala, `weekly=temperature_2m_anomaly`, sex veckor. | Efter prognosen, högst var tolfte timme. |
+
+Hämtade fält i prognosen: `temperature_2m`, `relative_humidity_2m`,
+`wind_speed_10m`, `wind_gusts_10m`, `wind_direction_10m`, `surface_pressure`.
+Ensemblen: `temperature_2m`, `relative_humidity_2m`, `surface_pressure`.
+
+Våttemperaturen räknas av appen själv, för varje variant också, med samma
+formel och kalibrering. Open-Meteos färdiga `wet_bulb_temperature_2m` används
+inte: den ligger nära Stull och går förbi kalibreringen.
+
+Ensemblen och månadsprognosen hämtas efter beskedet och för sig. Misslyckas
+de visas bara mindre under *Kyla framåt*; beskedet och körfönstren påverkas
+aldrig.
 
 Tidsstämplar hämtas som `timeformat=unixtime`. Standardformatet ISO 8601 utan
 tidszonsangivelse tolkas av webbläsaren som lokal tid trots att Open-Meteo
@@ -221,7 +247,8 @@ menar UTC, vilket förskjuter hela prognosen en till två timmar.
 Appen har ett webbmanifest och en service worker, så den går att lägga på
 hemskärmen och startar då utan adressfält, i eget fönster och med egen ikon.
 Senast hämtade prognosen finns kvar utan täckning, vilket är poängen ute vid
-spåret. Kartrutor och färsk väderdata kräver nät.
+spåret, liksom senaste ensemblen och månadsprognosen. Kartrutor och färsk
+väderdata kräver nät.
 
 Service workern sparar appens egna filer och biblioteken från CDN redan när
 den installeras. Biblioteken har låst version och en kontrollsumma
@@ -269,8 +296,8 @@ startar service workern precis som på GitHub Pages.
 ## Tester
 
 `node unit.mjs` kontrollerar beräkningarna: våttemperatur, startgränser,
-sidodrift, körfönster, varvdetektering, täckning, brunnar, lagring och
-service worker. Den laddar hela appen i en låtsasbrowser (jsdom) med påhittat
+sidodrift, körfönster, varvdetektering, täckning, brunnar, lagring,
+ensemblen, månadsprognosen och service worker. Den laddar hela appen i en låtsasbrowser (jsdom) med påhittat
 väder. Chart.js, Leaflet och `fetch` byts mot attrapper, så inga riktiga
 nätanrop görs. Kör den före varje utgåva.
 
