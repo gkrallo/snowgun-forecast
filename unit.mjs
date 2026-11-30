@@ -82,6 +82,16 @@ function ensembleData(f, spread = () => 0, now = Date.now()) {
   return { hourly };
 }
 
+// Påhittad månadsprognos: veckomedlets avvikelse, sex veckor från
+// innevarande måndag (00 UTC), som Open-Meteo ger den.
+function weeklyData(anoms = [0.9, -0.6, -1.2, 0.2, 0.8, -0.1], now = Date.now()) {
+  const d = new Date(now);
+  const monday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 86400000;
+  const time = [], a = [];
+  for (let i = 0; i < 27; i++) { time.push((monday + i * 7 * 86400000) / 1000); a.push(i < anoms.length ? anoms[i] : null); }
+  return { weekly: { time, temperature_2m_anomaly: a } };
+}
+
 function okResponse(data) { return { ok: true, json: async () => data }; }
 
 /* Laddar appen i jsdom. `storage` är localStorage före start, `fetch` kan
@@ -122,7 +132,8 @@ async function loadApp({ storage = {}, wx = COLD_NIGHT, fetch, url = "https://gk
         };
         return m;
       };
-      w.fetch = fetch || (async url => okResponse(String(url).includes("ensemble-api") ? ens : data));
+      w.fetch = fetch || (async url => okResponse(
+        String(url).includes("ensemble-api") ? ens : String(url).includes("seasonal-api") ? weeklyData() : data));
       w.HTMLCanvasElement.prototype.getContext = () => chain();
       w.HTMLCanvasElement.prototype.toDataURL = () => "data:,";
       w.matchMedia = () => ({ matches: false });
@@ -723,6 +734,91 @@ describe("Kyla framåt (ensemblen)", () => {
       app.run("fetchData()");
       await app.settle();
       assert.equal(calls, 1);
+    } finally { app.close(); }
+  });
+
+  test("månadsprognosen hämtas veckovis med unixtid, inte det dagliga anropet som ger fel", async () => {
+    const app = await loadApp();
+    try {
+      const u = new URL(app.run("weeksUrl()"));
+      assert.equal(u.hostname, "seasonal-api.open-meteo.com");
+      assert.equal(u.searchParams.get("weekly"), "temperature_2m_anomaly");
+      assert.equal(u.searchParams.get("daily"), null);
+      assert.equal(u.searchParams.get("timezone"), null);
+      assert.equal(u.searchParams.get("timeformat"), "unixtime");
+    } finally { app.close(); }
+  });
+
+  test("veckonummer som i almanackan", async () => {
+    const app = await loadApp();
+    try {
+      for (const [day, wk] of [["2026-11-30", 49], ["2026-12-28", 53], ["2027-01-01", 53], ["2027-01-04", 1], ["2026-01-01", 1]]) {
+        assert.equal(app.run(`isoWeek(new Date("${day}T12:00").getTime())`), wk, day);
+      }
+    } finally { app.close(); }
+  });
+
+  test("veckorna efter ensemblen visas som riktning, högst fyra", async () => {
+    const app = await loadApp();
+    try {
+      // Sex veckor från en måndag 20 dygn bort, så att alla ligger efter ensemblen.
+      app.run(`weeks = { at: Date.now(), lat: place.lat, lon: place.lon,
+        t: [0, 1, 2, 3, 4, 5].map(i => Date.now() + (20 + 7 * i) * 86400000),
+        a: [-1.2, 0.8, 0.1, -0.4, 2, 0] }; renderOutlook();`);
+      const rows = [...app.$("outlookWeeks").querySelectorAll(".wk")];
+      assert.equal(rows.length, 4);
+      assert.deepEqual(rows.map(r => r.querySelector(".w").textContent),
+        ["kallare än normalt", "varmare än normalt", "nära normalt", "nära normalt"]);
+      assert.ok(rows[0].classList.contains("cold"));
+      assert.equal(app.run("weekWord(-0.5).word"), "nära normalt");
+      // Måndag till söndag, inte till nästa måndag.
+      const mon = app.run(`Date.UTC(2026, 11, 14)`);
+      assert.equal(app.run(`dateRange(${mon}, ${mon} + 6 * 86400000 + 1)`), "14–20 dec");
+      assert.match(rows[0].textContent, /^v\. \d+ · /);
+      // Inga decimaler: bara riktningen.
+      assert.doesNotMatch(app.$("outlookWeeks").textContent, /\d,\d/);
+    } finally { app.close(); }
+  });
+
+  test("utan månadsprognos visas inga veckor och ingen felrad", async () => {
+    const data = weather(COLD_NIGHT), ens = ensembleData(COLD_NIGHT);
+    const app = await loadApp({ fetch: async url => {
+      if (String(url).includes("seasonal-api")) throw new Error("offline");
+      return okResponse(String(url).includes("ensemble-api") ? ens : data);
+    } });
+    try {
+      await ensReady(app);
+      await app.settle();
+      assert.equal(app.run("weeks"), null);
+      assert.equal(app.$("outlookWeeks").textContent, "");
+      assert.equal(app.$("err").textContent, "");
+      assert.equal(app.$("outlookCards").children.length, 3, "korten försvann");
+    } finally { app.close(); }
+  });
+
+  test("variantbandet börjar efter tre dygn och följer kalibreringen", async () => {
+    const edge = () => ({ temp: -1, rh: 85, wind: 2, dir: 270 });
+    const ens = ensembleData(edge, k => (k - 25) * 0.2);
+    const data = weather(edge);
+    const app = await loadApp({ wx: edge, fetch: async url => okResponse(
+      String(url).includes("ensemble-api") ? ens : String(url).includes("seasonal-api") ? weeklyData() : data) });
+    try {
+      await ensReady(app);
+      const b = app.get("band");
+      assert.ok(b.lo.length > 50, "bandet saknas");
+      assert.ok(b.lo[0].x >= Date.now() + 3 * 86400000 - 60000, "bandet börjar före tre dygn");
+      assert.ok(b.lo.every((p, i) => p.y < b.hi[i].y), "bandet har ingen bredd");
+      // Ytterbandet (8 av 10) rymmer mittenhälften och är bredare.
+      assert.equal(b.lo10.length, b.lo.length);
+      assert.ok(b.lo.every((p, i) => b.lo10[i].y <= p.y && b.hi[i].y <= b.hi90[i].y), "ytterbandet rymmer inte mittenhälften");
+      assert.ok(b.lo.some((p, i) => b.hi90[i].y - b.lo10[i].y > b.hi[i].y - p.y), "ytterbandet är inte bredare");
+      const before = b.lo[10].y;
+      app.run("S.wbOffset = 2; renderAll()");
+      assert.ok(Math.abs(app.get("band").lo[10].y - before - 2) < 0.01, "wbOffset gick förbi bandet");
+      // Axeln ska rymma bandet, och tillägget ska sitta på huvudgrafen.
+      const main = app.win.__charts.find(c => c.data.datasets[0]?.label === "Våttemperatur");
+      assert.ok(main.config.plugins.some(p => p.id === "ensBand"));
+      assert.equal(main.data.datasets.length, 4, "bandet får inte bli egna kurvor");
     } finally { app.close(); }
   });
 

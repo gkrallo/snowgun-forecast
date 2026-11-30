@@ -115,6 +115,12 @@ button{font-family:inherit}
 .ocard p{margin:2px 0; font-size:.8rem; color:var(--ink-dim)}
 .ocard p.src{font-size:.72rem; color:var(--ink-faint); margin-top:5px}
 .outlook .hint{margin:8px 0 2px}
+.weeks{margin-top:10px}
+.weeks .wh{font-size:.78rem; color:var(--ink-faint); margin-bottom:2px}
+.wk{display:flex; justify-content:space-between; gap:10px; font-size:.84rem; padding:5px 0; border-top:1px solid var(--line); color:var(--ink-dim)}
+.wk .w{flex:0 0 auto; font-weight:650; color:var(--ink-dim)}
+.wk.cold .w{color:var(--ice)}
+.wk.warm .w{color:var(--stop)}
 
 /* tabs */
 .tabs{display:flex; gap:4px; background:var(--surface); border:1px solid var(--line);
@@ -337,6 +343,7 @@ button{font-family:inherit}
 <details class="outlook" id="outlook" hidden>
   <summary id="outlookSum">Kyla framåt</summary>
   <div class="outlook-cards" id="outlookCards"></div>
+  <div class="weeks" id="outlookWeeks"></div>
   <p class="hint" id="outlookNote"></p>
 </details>
 <!-- Felraden ligger ovanför flikarna. Inne i Graf syntes den inte för den som
@@ -365,7 +372,7 @@ button{font-family:inherit}
     <canvas id="mainChart"></canvas>
   </div>
   <div class="chartread" id="chartReadout"><span class="hint">Tryck i grafen för att läsa av en tidpunkt.</span></div>
-  <p class="caption">Blå yta = våttemperatur under startgränsen. Pilarna pekar dit vinden blåser. Efter tio dygn är linjen streckad och ytan grå: där räknas inga körfönster, kurvan visar bara riktningen. Nyp eller scrolla för att zooma, dra för att panorera.</p>
+  <p class="caption">Blå yta = våttemperatur under startgränsen. Pilarna pekar dit vinden blåser. Blå band från tre dygn fram: ECMWF:s 51 varianter av prognosen. Det mörkare rymmer hälften av dem, det ljusare åtta av tio — ju bredare, desto osäkrare. Linjen är en av de möjliga utvecklingarna och ligger ofta utanför det mörka bandet; det är inget fel. Efter tio dygn är linjen streckad och ytan grå: där räknas inga körfönster, kurvan visar bara riktningen. Nyp eller scrolla för att zooma, dra för att panorera.</p>
 </div>
 
 <div class="panel" id="panelHours" role="tabpanel" hidden>
@@ -744,7 +751,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -1111,9 +1118,11 @@ async function fetchData() {
     dataPlace = { lat: place.lat, lon: place.lon };
     cacheSnapshot();
     renderAll();
-    // Ensemblen hämtas efteråt och för sig. Den får aldrig hålla tillbaka
-    // beskedet, och misslyckas den syns bara mindre under Kyla framåt.
+    // Ensemblen och månadsprognosen hämtas efteråt och för sig. De får aldrig
+    // hålla tillbaka beskedet, och misslyckas de syns bara mindre under
+    // Kyla framåt.
     fetchEnsemble();
+    fetchWeeks();
   } catch (e) {
     if (token !== fetchToken) return;
     console.error(e);
@@ -1164,8 +1173,9 @@ function placeChanged() {
   if (planMap) planMap._fitted = false;
   const other = dataPlace && (Math.abs(dataPlace.lat - place.lat) > 0.01 || Math.abs(dataPlace.lon - place.lon) > 0.01);
   // Ett ensemblesvar för förra platsen som kommer sent ska inte räknas.
-  ensToken++;
+  ensToken++; weeksToken++;
   if (!ensFor(place)) ens = loadEnsemble();
+  if (!weeksFor(place)) weeks = loadWeeks();
   if (other && !restoreSnapshot()) {
     hourly = []; fine = []; series = []; fetchedAt = null; dataPlace = null;
     renderAll();
@@ -1279,6 +1289,7 @@ async function fetchEnsemble() {
     ens = { at: Date.now(), lat: at.lat, lon: at.lon, ...parsed };
     ensError = false;
     saveEnsemble();
+    refreshBand();
   } catch (e) {
     if (token !== ensToken) return;
     console.warn(e);
@@ -1342,6 +1353,108 @@ function ensembleStats(from, to, th) {
     halfNight: runs.filter(r => r.longest >= 12).length,
     end: Math.min(to, lastX + ENS_STEP_H * 3600000)
   };
+}
+
+/* ==========================================================================
+   6c. VECKORNA LÄNGRE FRAM — ECMWF:S MÅNADSPROGNOS
+   --------------------------------------------------------------------------
+   Bortom ensemblens femton dygn finns bara veckomedel. Open-Meteo ger dem ur
+   ECMWF:s månadsprognos (EC46), sex veckor från innevarande måndag, som
+   avvikelse mot modellens eget normalvärde för samma tid på året.
+
+   Appen visar bara riktningen: kallare, nära eller varmare än normalt, med
+   en halv grad som gräns. Vecka 3–6 är svårt även för ECMWF, och siffror med
+   decimaler skulle se säkrare ut än de är. Värdena är inte justerade för
+   platsen, så de jämförs aldrig med egna normaler (till exempel SMHI:s för
+   Skara) — det skulle blanda modellens fel med stationens. Går de inte att
+   hämta visas ingenting.
+
+   Bara veckomedel, i kelvin (samma som grader här). Det dagliga
+   temperature_2m_anomaly finns inte; det anropet gav felmeddelande.
+   ========================================================================== */
+
+// Månadsprognosen kommer ut en gång om dygnet. Var tolfte timme räcker.
+const WEEKS_MAX_AGE = 12 * 3600000;
+
+let weeks = null;     // { at, lat, lon, t: [ms, måndag 00 UTC], a: [avvikelse] }
+let weeksToken = 0;
+
+function weeksUrl() {
+  const q = new URLSearchParams({
+    latitude: place.lat.toFixed(4),
+    longitude: place.lon.toFixed(4),
+    weekly: "temperature_2m_anomaly",
+    timeformat: "unixtime"
+  });
+  return `https://seasonal-api.open-meteo.com/v1/seasonal?${q}`;
+}
+
+function parseWeeks(j) {
+  const w = j && j.weekly;
+  if (!w || !Array.isArray(w.time) || !Array.isArray(w.temperature_2m_anomaly)) return null;
+  const t = [], a = [];
+  w.time.forEach((sec, i) => {
+    const v = w.temperature_2m_anomaly[i];
+    if (Number.isFinite(v)) { t.push(sec * 1000); a.push(v); }
+  });
+  return t.length ? { t, a } : null;
+}
+
+function weeksFor(p) {
+  return !!weeks && Math.abs(weeks.lat - p.lat) <= 0.01 && Math.abs(weeks.lon - p.lon) <= 0.01;
+}
+
+function loadWeeks() {
+  const c = safeParse(localStorage.getItem("snowWeeks"), null);
+  if (!c || !Array.isArray(c.t) || !Array.isArray(c.a)) return null;
+  if (Math.abs(c.lat - place.lat) > 0.01 || Math.abs(c.lon - place.lon) > 0.01) return null;
+  return c;
+}
+
+async function fetchWeeks() {
+  if (weeksFor(place) && Date.now() - weeks.at < WEEKS_MAX_AGE) return;
+  const token = ++weeksToken;
+  const at = { lat: place.lat, lon: place.lon };
+  try {
+    const r = await fetch(weeksUrl());
+    if (!r || !r.ok) throw new Error("Månadsprognosen svarade inte");
+    const parsed = parseWeeks(await r.json());
+    if (!parsed) throw new Error("Månadsprognosen kom tom");
+    if (token !== weeksToken) return;
+    weeks = { at: Date.now(), lat: at.lat, lon: at.lon, ...parsed };
+    try { localStorage.setItem("snowWeeks", JSON.stringify(weeks)); } catch { /* fullt */ }
+  } catch (e) {
+    // Ingen felrad: utan månadsprognos visas veckorna helt enkelt inte.
+    if (token !== weeksToken) return;
+    console.warn(e);
+  }
+  renderOutlook();
+}
+
+// Veckonummer som i almanackan (ISO 8601: veckan börjar måndag, vecka 1 är
+// den med årets första torsdag).
+function isoWeek(ts) {
+  const local = new Date(ts);
+  const d = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate()));
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));   // veckans torsdag
+  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
+  return Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+}
+
+// Mer än en halv grad åt något håll räknas som en riktning; mindre är brus.
+// Exakt en halv grad är "nära normalt" — hellre för försiktigt än tvärtom.
+function weekWord(a) {
+  if (a < -0.5) return { word: "kallare än normalt", cls: "cold" };
+  if (a > 0.5) return { word: "varmare än normalt", cls: "warm" };
+  return { word: "nära normalt", cls: "" };
+}
+
+// Veckorna som sträcker sig förbi ensemblens femton dygn, högst fyra.
+function laterWeeks(now) {
+  if (!weeksFor(place)) return [];
+  return weeks.t.map((x, i) => ({ x, a: weeks.a[i] }))
+    .filter(w => w.x + 7 * 86400000 > now + 15 * 86400000)
+    .slice(0, 4);
 }
 
 /* ==========================================================================
@@ -2889,13 +3002,27 @@ function renderOutlook() {
 
   $("outlookSum").textContent = `Kyla framåt — kalla timmar: ${sums.join(" · ")}`;
   $("outlookCards").innerHTML = cards.join("");
+
+  // Veckorna längre fram, bara om månadsprognosen finns för platsen.
+  const later = laterWeeks(now);
+  $("outlookWeeks").innerHTML = later.length
+    ? `<div class="wh">Veckorna därefter, jämfört med hur det brukar vara</div>` +
+      later.map(w => {
+        const ww = weekWord(w.a);
+        // Veckan börjar måndag 00 UTC, alltså 01 svensk tid. Till söndagen,
+        // inte till nästa måndag: annars stod det "14–21 dec".
+        return `<div class="wk ${ww.cls}"><span>v. ${isoWeek(w.x)} · ${dateRange(w.x, w.x + 6 * D + 1)}</span><span class="w">${ww.word}</span></div>`;
+      }).join("")
+    : "";
   const age = ensFor(place) ? Math.round((now - ens.at) / 3600000) : null;
   $("outlookNote").textContent =
     `Kalla timmar = timmar med våttemperatur under fläktens startgräns ${fmt(th.base)} °C. Vinden räknas inte — det gör körfönstren. ` +
     `För dygn 4–15 räknar ECMWF sin prognos ${ensFor(place) ? ens.m.length : 51} gånger med lite olika utgångsläge. ` +
     `"Fullt möjligt" är det spann som åtta av tio varianter hamnar inom, "chans" är hur stor andel av dem som har tolv kalla timmar i sträck` +
     (age === null ? "." : ` (hämtade ${age < 1 ? "nyss" : `för ${age} h sedan`}).`) +
-    ` Ju längre fram, desto viktigare är spannet jämfört med siffran i mitten.`;
+    ` Ju längre fram, desto viktigare är spannet jämfört med siffran i mitten.` +
+    (later.length ? ` Veckorna därefter är ECMWF:s månadsprognos, bara riktningen. ` +
+      `En normal december har ett medel runt noll — det ger ändå kalla nätter, så "nära normalt" betyder inte ingen snö.` : "");
 }
 
 function renderHours() {
@@ -2997,6 +3124,80 @@ function chartSource(minTs, maxTs) {
   return series;
 }
 
+/* Variantbandet: från tre dygn fram, var tredje timme, två spann ur ECMWF:s
+   varianter, räknade med wetBulbAdj som allt annat. Det mörkare är
+   mittenhälften (undre till övre kvartilen), det ljusare åtta av tio (10:e
+   till 90:e percentilen).
+
+   Ytterbandet kom till när det första frågades varför linjen låg utanför
+   bandet. Linjen är ECMWF:s huvudprognos och bara en möjlig utveckling;
+   den hamnar utanför mittenhälften ungefär varannan gång, och 30
+   november låg den utanför i 71 % av tidpunkterna (utanför åtta av tio i
+   29 %). Med bara mittenhälften såg det ut som ett fel. De första tre dygnen är prognosen i grafen
+   skarpare än varianterna, och ett grovt band runt den skarpa linjen skulle
+   se ut som en osäkerhet som inte finns.
+
+   Bandet ritas av ett eget tillägg, inte som två kurvor till. Med kurvor
+   ville Chart.js para ihop varje timme i grafen med bandets tre-timmarssteg
+   när man tryckte i grafen, och avläsningen kunde visa fel tidpunkt. Så
+   här påverkar bandet varken avläsning, panorering eller vindpilar. */
+const NO_BAND = () => ({ lo: [], hi: [], lo10: [], hi90: [] });
+let band = NO_BAND();
+
+function ensembleBand() {
+  if (!ensFor(place)) return NO_BAND();
+  const from = Date.now() + 3 * 86400000;
+  const lo = [], hi = [], lo10 = [], hi90 = [];
+  ens.t.forEach((x, i) => {
+    if (x < from) return;
+    const v = ens.m.filter(m => Number.isFinite(m.T[i]) && Number.isFinite(m.R[i]))
+      .map(m => wetBulbAdj(m.T[i], m.R[i], m.P[i] ?? undefined))
+      .sort((a, b) => a - b);
+    if (v.length < 10) return;
+    lo.push({ x, y: pct(v, 0.25) });
+    hi.push({ x, y: pct(v, 0.75) });
+    lo10.push({ x, y: pct(v, 0.1) });
+    hi90.push({ x, y: pct(v, 0.9) });
+  });
+  return { lo, hi, lo10, hi90 };
+}
+
+// Bandet vid en tidpunkt, om det finns en punkt inom en och en halv timme.
+function bandAt(x) {
+  const i = band.lo.findIndex(p => Math.abs(p.x - x) <= 1.5 * 3600000);
+  return i < 0 ? null : { lo: band.lo[i].y, hi: band.hi[i].y, lo10: band.lo10[i].y, hi90: band.hi90[i].y };
+}
+
+const bandPlugin = {
+  id: "ensBand",
+  beforeDatasetsDraw(chart) {
+    if (!band.lo.length) return;
+    const { x, y } = chart.scales, a = chart.chartArea, c = chart.ctx;
+    c.save();
+    c.beginPath(); c.rect(a.left, a.top, a.right - a.left, a.bottom - a.top); c.clip();
+    // Ytterbandet först och ljust, mittenhälften ovanpå och mörkare.
+    const area = (upper, lower, color) => {
+      c.beginPath();
+      upper.forEach((p, i) => (i ? c.lineTo : c.moveTo).call(c, x.getPixelForValue(p.x), y.getPixelForValue(p.y)));
+      for (let i = lower.length - 1; i >= 0; i--) c.lineTo(x.getPixelForValue(lower[i].x), y.getPixelForValue(lower[i].y));
+      c.closePath();
+      c.fillStyle = color;
+      c.fill();
+    };
+    area(band.hi90, band.lo10, "rgba(63,185,240,.10)");
+    area(band.hi, band.lo, "rgba(63,185,240,.20)");
+    c.restore();
+  }
+};
+
+// Ensemblen kom efter att grafen ritats: lägg in bandet utan att flytta vyn.
+function refreshBand() {
+  band = ensembleBand();
+  if (!mainChart) return;
+  autoScaleY(mainChart);
+  mainChart.update("none");
+}
+
 function datasetsFrom(src) {
   return [
     src.map(d => ({ x: d.x, y: d.wb })),
@@ -3035,6 +3236,7 @@ function renderMainChart() {
   if (mainChart) mainChart.destroy();
   const src = series;
   const d = datasetsFrom(src);
+  band = ensembleBand();
   // Samma gräns som körfönstren: efter den lovar appen ingenting.
   const beyond = Date.now() + WINDOW_DAYS * 86400000;
   const nordicEnd = metNordicEnd();
@@ -3096,7 +3298,7 @@ function renderMainChart() {
         tooltip: { enabled: false, external: ({ tooltip }) => fillReadout(tooltip) }
       }
     },
-    plugins: [windArrowPlugin, crosshairPlugin, nowLinePlugin]
+    plugins: [bandPlugin, windArrowPlugin, crosshairPlugin, nowLinePlugin]
   });
   setRange(currentRangeHours);
 }
@@ -3125,8 +3327,10 @@ function fillReadout(tooltip) {
     `Luft ${fmt(temp)} °C · RF ${Number.isFinite(rh) ? rh : "–"} % · ` +
     (w ? `vind ${fmt(w.parsed.y)} m/s från ${dirName(w.raw.dir)}, tvärs ${fmt(w.raw.cross)} · ` : "") +
     `byar ${fmt(gust)} m/s` +
+    (bandAt(x) ? `<br>ECMWF:s varianter: hälften ${fmt(bandAt(x).lo)} till ${fmt(bandAt(x).hi)} °C, ` +
+      `8 av 10 ${fmt(bandAt(x).lo10)} till ${fmt(bandAt(x).hi90)} °C` : "") +
     (x >= Date.now() + WINDOW_DAYS * 86400000
-      ? `<br><span class="hint">Mer än ${WINDOW_DAYS} dygn fram: bara en prognos, ta den som en riktning. Spannet står under Kyla framåt.</span>` : "");
+      ? `<br><span class="hint">Mer än ${WINDOW_DAYS} dygn fram: linjen är en enda prognos, ta den som en riktning.</span>` : "");
 }
 
 function onViewChange({ chart }) {
@@ -3149,8 +3353,10 @@ function autoScaleY(chart) {
   const vis = series.filter(d => d.x >= sc.min && d.x <= sc.max);
   if (!vis.length) return;
   const th = thresholds();
-  const lo = Math.min(th.target - 1, ...vis.map(d => d.wb));
-  const hi = Math.max(th.base + 1, ...vis.map(d => d.temp));
+  // Bandet ska inte klippas av axeln.
+  const visBand = (a) => a.filter(p => p.x >= sc.min && p.x <= sc.max).map(p => p.y);
+  const lo = Math.min(th.target - 1, ...vis.map(d => d.wb), ...visBand(band.lo10));
+  const hi = Math.max(th.base + 1, ...vis.map(d => d.temp), ...visBand(band.hi90));
   const pad = Math.max(1.5, (hi - lo) * 0.12);
   chart.options.scales.y.min = Math.floor(lo - pad);
   chart.options.scales.y.max = Math.ceil(hi + pad);
@@ -3545,6 +3751,9 @@ const INFO = {
     <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det MET Nordic (1 km) de första två och ett halvt dygnen och sedan de globala modellerna från ECMWF, DWD och NOAA. Appen hämtar två serier: kvartsvärden för de närmaste tre dygnen och timvis så långt prognosen räcker, i regel femton dygn. De slås ihop så att kalkylen har finupplösning så långt den räcker. I Norden räknar modellerna inte i kvartar; där delar Open-Meteo upp timvärdena.</p>
     <p>Beskedet och körfönstren räknar bara ${WINDOW_DAYS} dygn fram. Därefter visar grafen kurvan streckad på grå botten. Den är en enda prognos och kan ändras mycket från en dag till nästa. Använd den för att se om kylan är på väg, inte för att planera ett pass.</p>
     <p><b>Kyla framåt</b> under körfönstren räknar kalla timmar, alltså timmar med våttemperatur under fläktens startgräns, i tre perioder. De närmaste tre dygnen kommer ur appens egen prognos. För dygn 4–10 och 11–15 räknar ECMWF sin prognos 51 gånger, varje gång med lite olika utgångsläge — vädret i dag är aldrig exakt känt. Det ger 51 varianter av prognosen (meteorologerna kallar det en ensemble). Hamnar varianterna nära varandra är prognosen säker; sprider de sig är den det inte. Kortet visar mitten (≈), det spann som åtta av tio varianter hamnar inom ("fullt möjligt") och chansen till minst tolv kalla timmar i sträck, alltså hur stor andel av varianterna som har det. Grön kant: chansen är minst 60 %. Gul: minst 20 %. Chansen är ett riktmärke, inte en exakt sannolikhet. Vinden räknas inte där — en kall natt med storm syns som kall. Varianterna är grövre än prognosen i grafen (ungefär 25 km mot 1 km de första dygnen) och räknas bara var tredje till sjätte timme, så korta köldknäppar nattetid kan komma med något för få timmar.</p>
+    <p>Samma varianter syns i grafen som <b>två blå band</b> från tre dygn fram. Det mörkare rymmer hälften av varianterna, det ljusare åtta av tio. Ett smalt band betyder att ECMWF är ganska säker; ett brett att allt kan hända. Trycker man i grafen står spannen under avläsningen.</p>
+    <p><b>Varför ligger linjen utanför bandet?</b> Efter de första två och ett halvt dygnen är linjen ECMWF:s huvudprognos — samma institut som varianterna, men en enda beräkning. Den är en möjlig utveckling bland många, inte facit. Eftersom det mörka bandet bara rymmer mittenhälften av varianterna ligger halva varianterna själva utanför det, och linjen borde hamna utanför ungefär varannan gång. Den gör det ofta ännu oftare, av två skäl: huvudprognosen räknas finare (9 km och varje timme) än varianterna (25 km, var tredje till sjätte timme), så korta värmetoppar och köldknäppar slätas ut i bandet; och varianterna är kända för att vara något för eniga om temperaturen nära marken. När linjen ligger långt utanför bandet är det ett tecken på att just den prognosen är osäker där — lita då mer på banden och på korten under Kyla framåt.</p>
+    <p>Under korten står <b>veckorna därefter</b>, ur ECMWF:s månadsprognos. Den säger bara om veckan ser ut att bli kallare, varmare eller nära det normala för årstiden, med en halv grad som gräns. Så långt fram är prognosen svag, och värdena är inte justerade för platsen — se det som en riktning för planeringen, inte ett löfte. Går månadsprognosen inte att hämta visas inga veckor.</p>
     <p>Väderdata: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, licens CC BY 4.0. Ensemblen bygger på data och produkter från ECMWF (www.ecmwf.int).</p>
     <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Stulls approximation från 2011 är snabbare men räknar upp till en halv grad för kallt när luften är fuktig. Den finns kvar som alternativ under ⚙️ om ni vill jämföra.</p>
 
@@ -5446,6 +5655,7 @@ function init() {
   populateFavorites();
   fillSettingsForm();
   ens = loadEnsemble();
+  weeks = loadWeeks();
   // Öppen eller hopfälld som sist. Bara en bekvämlighet; går det inte att
   // läsa är rutan hopfälld.
   try { $("outlook").open = localStorage.getItem("snowOutlookOpen") === "1"; } catch { /* hopfälld */ }
