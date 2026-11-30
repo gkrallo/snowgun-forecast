@@ -104,6 +104,18 @@ button{font-family:inherit}
 .win .d{color:var(--ink-dim)}
 .win.none{border-left-color:var(--stop); color:var(--ink-dim)}
 
+.outlook{background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin-bottom:10px}
+.outlook summary{cursor:pointer; font-size:.88rem; font-weight:650}
+.outlook-cards{display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:6px; margin-top:8px}
+.ocard{background:var(--surface-2); border-radius:8px; border-left:3px solid var(--line); padding:8px 10px}
+.ocard.go{border-left-color:var(--go)}
+.ocard.warn{border-left-color:var(--warn)}
+.ocard .k{display:block; font-size:.72rem; color:var(--ink-faint)}
+.ocard .big{display:block; font-size:1.35rem; font-weight:700; color:var(--ice); margin:2px 0}
+.ocard p{margin:2px 0; font-size:.8rem; color:var(--ink-dim)}
+.ocard p.src{font-size:.72rem; color:var(--ink-faint); margin-top:5px}
+.outlook .hint{margin:8px 0 2px}
+
 /* tabs */
 .tabs{display:flex; gap:4px; background:var(--surface); border:1px solid var(--line);
   padding:4px; border-radius:12px; margin-bottom:10px}
@@ -320,6 +332,13 @@ button{font-family:inherit}
 </section>
 
 <div class="windows" id="windows"></div>
+<!-- Kyla framåt: hopfälld, så att första sidan ser ut som förut. Raden i
+     summary ger siffrorna utan att man behöver öppna. -->
+<details class="outlook" id="outlook" hidden>
+  <summary id="outlookSum">Kyla framåt</summary>
+  <div class="outlook-cards" id="outlookCards"></div>
+  <p class="hint" id="outlookNote"></p>
+</details>
 <!-- Felraden ligger ovanför flikarna. Inne i Graf syntes den inte för den som
      stod på en annan flik när hämtningen misslyckades. -->
 <div class="err" id="err" role="status"></div>
@@ -725,7 +744,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -1092,6 +1111,9 @@ async function fetchData() {
     dataPlace = { lat: place.lat, lon: place.lon };
     cacheSnapshot();
     renderAll();
+    // Ensemblen hämtas efteråt och för sig. Den får aldrig hålla tillbaka
+    // beskedet, och misslyckas den syns bara mindre under Kyla framåt.
+    fetchEnsemble();
   } catch (e) {
     if (token !== fetchToken) return;
     console.error(e);
@@ -1141,6 +1163,9 @@ function placeChanged() {
   persistPlace(); populateFavorites(); resolveTrack();
   if (planMap) planMap._fitted = false;
   const other = dataPlace && (Math.abs(dataPlace.lat - place.lat) > 0.01 || Math.abs(dataPlace.lon - place.lon) > 0.01);
+  // Ett ensemblesvar för förra platsen som kommer sent ska inte räknas.
+  ensToken++;
+  if (!ensFor(place)) ens = loadEnsemble();
   if (other && !restoreSnapshot()) {
     hourly = []; fine = []; series = []; fetchedAt = null; dataPlace = null;
     renderAll();
@@ -1153,6 +1178,170 @@ function recomputeSeries() {
   const redo = a => a.forEach(d => { d.wb = wetBulbAdj(d.temp, d.rh, d.pressure); });
   redo(hourly); redo(fine);
   series = mergeSeries();
+}
+
+/* ==========================================================================
+   6b. KYLA FRAMÅT — ENSEMBLEN
+   --------------------------------------------------------------------------
+   En enda prognoskörning säger "två kalla timmar nästa vecka", men den kan
+   lika gärna bli en halv natt eller ingenting. ECMWF:s ensemble är 51
+   körningar med lite olika start; hur de sprider sig visar hur säker
+   prognosen är. Från den räknas, för dygn 4–10 och 11–15, hur många timmar
+   våttemperaturen ligger under startgränsen i varje körning.
+
+   Varför just ECMWF: ICON:s ensemble tar slut efter 7,5 dygn, GFS är grövre
+   och normalt sämre över Europa. ECMWF räcker 15 dygn.
+
+   Varje körning räknas med wetBulbAdj, alltså samma formel, lufttryck och
+   kalibrering som resten av appen. Open-Meteos färdiga våttemperatur är inte
+   med: den ligger nära Stull, 0,26 grader kallare än appens i median.
+
+   ECMWF räknar var tredje timme, efter sex dygn var sjätte; Open-Meteo fyller
+   i timmarna emellan. Appen tar därför var tredje timme (jämna UTC-timmar)
+   och låter varje värde stå för tre timmar. Det håller också sparkopian
+   liten: ungefär 70 kB i stället för 0,7 MB.
+
+   Bedömningen 30 november 2026 ligger i matdata/bedomning-langtidsprognos.md.
+   ========================================================================== */
+
+const ENS_STEP_H = 3;
+// Ensemblen kommer ut var sjätte till tolfte timme. Oftare än var tredje
+// timme är det ingen idé att hämta, och varje hämtning kostar sexton anrop
+// av Open-Meteos gratiskvot.
+const ENS_MAX_AGE = 3 * 3600000;
+
+let ens = null;       // { at, lat, lon, t: [ms], m: [{ T, R, P }] } — en per körning
+let ensToken = 0;
+let ensError = false;
+
+function ensembleUrl() {
+  const q = new URLSearchParams({
+    latitude: place.lat.toFixed(4),
+    longitude: place.lon.toFixed(4),
+    hourly: "temperature_2m,relative_humidity_2m,surface_pressure",
+    models: "ecmwf_ifs025",
+    forecast_days: "15",
+    // Unixtid, aldrig ISO: se avsnitt 6.
+    timeformat: "unixtime"
+  });
+  return `https://ensemble-api.open-meteo.com/v1/ensemble?${q}`;
+}
+
+// Svaret har en kolumn per körning: temperature_2m (huvudkörningen) och
+// temperature_2m_member01 … member50. Bara var tredje UTC-timme behålls.
+function parseEnsemble(j) {
+  const h = j && j.hourly;
+  if (!h || !Array.isArray(h.time)) return null;
+  const keep = h.time.map((s, i) => (s % (ENS_STEP_H * 3600) === 0 ? i : -1)).filter(i => i >= 0);
+  const suffixes = Object.keys(h)
+    .filter(k => /^temperature_2m(_member\d+)?$/.test(k))
+    .map(k => k.slice("temperature_2m".length));
+  const m = [];
+  for (const sfx of suffixes) {
+    const T = h["temperature_2m" + sfx], R = h["relative_humidity_2m" + sfx], P = h["surface_pressure" + sfx];
+    if (!Array.isArray(T) || !Array.isArray(R)) continue;
+    m.push({
+      T: keep.map(i => (Number.isFinite(T[i]) ? Math.round(T[i] * 10) / 10 : null)),
+      R: keep.map(i => (Number.isFinite(R[i]) ? Math.round(R[i]) : null)),
+      P: keep.map(i => (P && Number.isFinite(P[i]) ? Math.round(P[i]) : null))
+    });
+  }
+  if (m.length < 10) return null;
+  return { t: keep.map(i => h.time[i] * 1000), m };
+}
+
+function ensFor(p) {
+  return !!ens && Math.abs(ens.lat - p.lat) <= 0.01 && Math.abs(ens.lon - p.lon) <= 0.01;
+}
+
+function loadEnsemble() {
+  const c = safeParse(localStorage.getItem("snowEnsemble"), null);
+  if (!c || !Array.isArray(c.t) || !Array.isArray(c.m)) return null;
+  if (Math.abs(c.lat - place.lat) > 0.01 || Math.abs(c.lon - place.lon) > 0.01) return null;
+  return c;
+}
+
+function saveEnsemble() {
+  // Får det inte plats är det bara att hämta igen nästa gång.
+  try { localStorage.setItem("snowEnsemble", JSON.stringify(ens)); } catch { /* fullt */ }
+}
+
+async function fetchEnsemble() {
+  if (ensFor(place) && Date.now() - ens.at < ENS_MAX_AGE) return;
+  const token = ++ensToken;
+  const at = { lat: place.lat, lon: place.lon };
+  try {
+    const r = await fetch(ensembleUrl());
+    if (!r || !r.ok) throw new Error("Ensemblen svarade inte");
+    const parsed = parseEnsemble(await r.json());
+    if (!parsed) throw new Error("Ensemblen kom tom");
+    if (token !== ensToken) return;
+    ens = { at: Date.now(), lat: at.lat, lon: at.lon, ...parsed };
+    ensError = false;
+    saveEnsemble();
+  } catch (e) {
+    if (token !== ensToken) return;
+    console.warn(e);
+    ensError = true;
+  }
+  renderOutlook();
+}
+
+// Timmar under startgränsen och målkvaliteten i en serie där varje punkt
+// står för tiden fram till nästa (högst tre timmar), och den längsta
+// sammanhängande perioden under startgränsen.
+function coldHours(pts, th) {
+  let base = 0, target = 0, run = 0, longest = 0;
+  pts.forEach((p, i) => {
+    const next = pts[i + 1];
+    const dur = next ? Math.min(3, (next.x - p.x) / 3600000) : (pts.length > 1 ? (p.x - pts[i - 1].x) / 3600000 : 1);
+    if (!Number.isFinite(p.wb) || p.wb > th.base) { run = 0; return; }
+    base += dur;
+    if (p.wb <= th.target) target += dur;
+    run += dur;
+    longest = Math.max(longest, run);
+  });
+  return { base, target, longest };
+}
+
+// En körnings punkter mellan två tidpunkter, med våttemperaturen räknad
+// som allt annat i appen.
+function memberPoints(mem, from, to) {
+  const out = [];
+  ens.t.forEach((x, i) => {
+    if (x < from || x >= to || !Number.isFinite(mem.T[i]) || !Number.isFinite(mem.R[i])) return;
+    out.push({ x, wb: wetBulbAdj(mem.T[i], mem.R[i], mem.P[i] ?? undefined) });
+  });
+  return out;
+}
+
+// Närmaste rang: med 51 körningar är det tydligare än att räkna mellan två.
+function pct(sorted, p) { return sorted[Math.round(p * (sorted.length - 1))]; }
+
+function ensembleStats(from, to, th) {
+  if (!ensFor(place)) return null;
+  const runs = ens.m.map(mem => {
+    const pts = memberPoints(mem, from, to);
+    // Bara samma steg som ensemblen: varje värde står för tre timmar.
+    let base = 0, target = 0, run = 0, longest = 0;
+    for (const p of pts) {
+      if (p.wb > th.base) { run = 0; continue; }
+      base += ENS_STEP_H; run += ENS_STEP_H; longest = Math.max(longest, run);
+      if (p.wb <= th.target) target += ENS_STEP_H;
+    }
+    return { n: pts.length, base, target, longest };
+  }).filter(r => r.n > 0);
+  if (runs.length < 10) return null;
+  const b = runs.map(r => r.base).sort((x, y) => x - y);
+  const tg = runs.map(r => r.target).sort((x, y) => x - y);
+  const lastX = Math.max(...ens.t.filter((x, i) => ens.m.some(m => Number.isFinite(m.T[i]))));
+  return {
+    count: runs.length,
+    median: pct(b, 0.5), p10: pct(b, 0.1), p90: pct(b, 0.9),
+    targetMedian: pct(tg, 0.5),
+    halfNight: runs.filter(r => r.longest >= 12).length,
+    end: Math.min(to, lastX + ENS_STEP_H * 3600000)
+  };
 }
 
 /* ==========================================================================
@@ -2532,6 +2721,7 @@ function renderAll() {
   renderStamp();
   renderHero();
   renderWindows();
+  renderOutlook();
   renderHours();
   renderMainChart();
   renderWindChart();
@@ -2617,6 +2807,95 @@ function renderWindows() {
     if (i === 0 && running) div.querySelector(".t").style.color = "var(--go)";
     box.appendChild(div);
   });
+}
+
+/* --- Kyla framåt ---
+   Tre kort: närmaste tre dygnen ur appens egen prognos, dygn 4–10 och 11–15
+   ur ensemblen. "Kalla timmar", inte "körtimmar": körfönstren räknar med
+   vinden, de här gör det inte, och samma ord för två saker förvirrar.
+   Gränserna är appens egna (thresholds), så korten följer vattentemperatur,
+   kvalitet och kalibrering precis som grafen.
+
+   Ordet "körning" används inte i det som syns. I appen betyder köra att köra
+   kanonerna, så "18 av 51 körningar" lästes som snöproduktion. ECMWF:s 51
+   körningar heter "varianter av prognosen", spannet "fullt möjligt" och andelen
+   "chans". */
+
+function dateRange(from, to) {
+  const a = new Date(from), b = new Date(to - 1);
+  const day = d => d.toLocaleDateString("sv-SE", { day: "numeric", month: "short" }).replace(".", "");
+  return a.getMonth() === b.getMonth() ? `${a.getDate()}–${day(b)}` : `${day(a)}–${day(b)}`;
+}
+
+function hoursText(h) { return `${Math.round(h)} h`; }
+
+// Andelen varianter som en chans i hela femprocentssteg. Ensemblen sprider
+// sig ofta för lite, så ingen eller alla varianter blir "under 5 %" och
+// "över 95 %", inte 0 och 100.
+function chanceText(share) {
+  if (share < 0.05) return "under 5 %";
+  if (share > 0.95) return "över 95 %";
+  return `ungefär ${Math.round(share * 20) * 5} %`;
+}
+
+function renderOutlook() {
+  const box = $("outlook");
+  if (!box) return;
+  const now = Date.now(), D = 86400000;
+  const th = thresholds();
+  if (!series.length && !ensFor(place)) { box.hidden = true; return; }
+  box.hidden = false;
+
+  const cards = [], sums = [];
+  const detIn = (a, b) => series.filter(d => d.x >= a && d.x < b);
+
+  // Närmaste tre dygnen: appens prognos, samma som körfönstren bygger på.
+  const near = detIn(now, now + 3 * D);
+  if (near.length) {
+    const c = coldHours(near, th);
+    const level = c.longest >= 12 ? "go" : c.base > 0 ? "warn" : "";
+    cards.push(`<div class="ocard ${level}"><span class="k">Närmaste 3 dygnen · ${dateRange(now, now + 3 * D)}</span>` +
+      `<span class="big num">${hoursText(c.base)}</span>` +
+      `<p>kalla timmar, varav ${hoursText(c.target)} kallt nog för kvalitet ${S.quality}</p>` +
+      `<p>Längsta i sträck: ${hoursText(c.longest)}</p>` +
+      `<p class="src">Samma prognos som grafen och körfönstren</p></div>`);
+    sums.push(hoursText(c.base));
+  } else sums.push("–");
+
+  for (const [a, b, title] of [[3, WINDOW_DAYS, `Dygn 4–${WINDOW_DAYS}`], [WINDOW_DAYS, FORECAST_DAYS, `Dygn ${WINDOW_DAYS + 1}–15`]]) {
+    const from = now + a * D;
+    const st = ensembleStats(from, now + b * D, th);
+    const det = detIn(from, now + b * D);
+    const detTxt = det.length ? `grafen säger ${hoursText(coldHours(det, th).base)}` : "";
+    if (st) {
+      const share = st.halfNight / st.count;
+      const level = share >= 0.6 ? "go" : share >= 0.2 ? "warn" : "";
+      cards.push(`<div class="ocard ${level}"><span class="k">${title} · ${dateRange(from, st.end)}</span>` +
+        `<span class="big num">≈ ${hoursText(st.median)}</span>` +
+        `<p>kalla timmar, mest troligt — men allt mellan ${Math.round(st.p10)} och ${hoursText(st.p90)} är fullt möjligt</p>` +
+        `<p>Chans till minst 12 h i sträck: <b>${chanceText(share)}</b></p>` +
+        `<p>Kallt nog för kvalitet ${S.quality}: ≈ ${hoursText(st.targetMedian)}</p>` +
+        `<p class="src">${st.count} varianter av ECMWF:s prognos${detTxt ? " · " + detTxt : ""}</p></div>`);
+      sums.push("≈" + hoursText(st.median));
+    } else {
+      // Utan ensemble: bara grafens prognos, och tydligt att den är ensam.
+      const why = ensError ? "Varianterna gick inte att hämta." : "Varianterna är inte hämtade än.";
+      cards.push(`<div class="ocard"><span class="k">${title}</span>` +
+        (detTxt ? `<span class="big num">${hoursText(coldHours(det, th).base)}</span><p>kalla timmar enligt grafen — bara en prognos, osäkert</p>` : "") +
+        `<p class="src">${why}</p></div>`);
+      sums.push(det.length ? hoursText(coldHours(det, th).base) + "?" : "–");
+    }
+  }
+
+  $("outlookSum").textContent = `Kyla framåt — kalla timmar: ${sums.join(" · ")}`;
+  $("outlookCards").innerHTML = cards.join("");
+  const age = ensFor(place) ? Math.round((now - ens.at) / 3600000) : null;
+  $("outlookNote").textContent =
+    `Kalla timmar = timmar med våttemperatur under fläktens startgräns ${fmt(th.base)} °C. Vinden räknas inte — det gör körfönstren. ` +
+    `För dygn 4–15 räknar ECMWF sin prognos ${ensFor(place) ? ens.m.length : 51} gånger med lite olika utgångsläge. ` +
+    `"Fullt möjligt" är det spann som åtta av tio varianter hamnar inom, "chans" är hur stor andel av dem som har tolv kalla timmar i sträck` +
+    (age === null ? "." : ` (hämtade ${age < 1 ? "nyss" : `för ${age} h sedan`}).`) +
+    ` Ju längre fram, desto viktigare är spannet jämfört med siffran i mitten.`;
 }
 
 function renderHours() {
@@ -2840,7 +3119,7 @@ function fillReadout(tooltip) {
     (w ? `vind ${fmt(w.parsed.y)} m/s från ${dirName(w.raw.dir)}, tvärs ${fmt(w.raw.cross)} · ` : "") +
     `byar ${fmt(gust)} m/s` +
     (x >= Date.now() + WINDOW_DAYS * 86400000
-      ? `<br><span class="hint">Mer än ${WINDOW_DAYS} dygn fram: en enda modellkörning, ta den som en riktning.</span>` : "");
+      ? `<br><span class="hint">Mer än ${WINDOW_DAYS} dygn fram: bara en prognos, ta den som en riktning. Spannet står under Kyla framåt.</span>` : "");
 }
 
 function onViewChange({ chart }) {
@@ -3257,7 +3536,9 @@ const INFO = {
   c6: `
     <h3>Var siffrorna kommer ifrån</h3>
     <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det MET Nordic (1 km) de första två och ett halvt dygnen och sedan de globala modellerna från ECMWF, DWD och NOAA. Appen hämtar två serier: kvartsvärden för de närmaste tre dygnen och timvis så långt prognosen räcker, i regel femton dygn. De slås ihop så att kalkylen har finupplösning så långt den räcker. I Norden räknar modellerna inte i kvartar; där delar Open-Meteo upp timvärdena.</p>
-    <p>Beskedet och körfönstren räknar bara ${WINDOW_DAYS} dygn fram. Därefter visar grafen kurvan streckad på grå botten. Den kommer från en enda modellkörning och kan ändras mycket från en dag till nästa. Använd den för att se om kylan är på väg, inte för att planera ett pass.</p>
+    <p>Beskedet och körfönstren räknar bara ${WINDOW_DAYS} dygn fram. Därefter visar grafen kurvan streckad på grå botten. Den är en enda prognos och kan ändras mycket från en dag till nästa. Använd den för att se om kylan är på väg, inte för att planera ett pass.</p>
+    <p><b>Kyla framåt</b> under körfönstren räknar kalla timmar, alltså timmar med våttemperatur under fläktens startgräns, i tre perioder. De närmaste tre dygnen kommer ur appens egen prognos. För dygn 4–10 och 11–15 räknar ECMWF sin prognos 51 gånger, varje gång med lite olika utgångsläge — vädret i dag är aldrig exakt känt. Det ger 51 varianter av prognosen (meteorologerna kallar det en ensemble). Hamnar varianterna nära varandra är prognosen säker; sprider de sig är den det inte. Kortet visar mitten (≈), det spann som åtta av tio varianter hamnar inom ("fullt möjligt") och chansen till minst tolv kalla timmar i sträck, alltså hur stor andel av varianterna som har det. Grön kant: chansen är minst 60 %. Gul: minst 20 %. Chansen är ett riktmärke, inte en exakt sannolikhet. Vinden räknas inte där — en kall natt med storm syns som kall. Varianterna är grövre än prognosen i grafen (ungefär 25 km mot 1 km de första dygnen) och räknas bara var tredje till sjätte timme, så korta köldknäppar nattetid kan komma med något för få timmar.</p>
+    <p>Väderdata: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, licens CC BY 4.0. Ensemblen bygger på data och produkter från ECMWF (www.ecmwf.int).</p>
     <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Stulls approximation från 2011 är snabbare men räknar upp till en halv grad för kallt när luften är fuktig. Den finns kvar som alternativ under ⚙️ om ni vill jämföra.</p>
 
     <h3>Vad modellen inte vet</h3>
@@ -5157,6 +5438,13 @@ function init() {
   resolveTrack();
   populateFavorites();
   fillSettingsForm();
+  ens = loadEnsemble();
+  // Öppen eller hopfälld som sist. Bara en bekvämlighet; går det inte att
+  // läsa är rutan hopfälld.
+  try { $("outlook").open = localStorage.getItem("snowOutlookOpen") === "1"; } catch { /* hopfälld */ }
+  $("outlook").addEventListener("toggle", () => {
+    try { localStorage.setItem("snowOutlookOpen", $("outlook").open ? "1" : "0"); } catch { /* strunt i det */ }
+  });
   restoreSnapshot();
   renderPlan();
   fetchData();

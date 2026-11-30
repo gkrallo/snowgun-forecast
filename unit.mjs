@@ -66,6 +66,22 @@ function weather(f, now = Date.now()) {
 
 const COLD_NIGHT = () => ({ temp: -6, rh: 70, wind: 3, dir: 270 });
 
+// Påhittad ensemble från Open-Meteo: huvudkörningen och member01–member50,
+// timvis i 15 dygn. `spread(k)` lägger till grader på körning k (0–50), så
+// att ett test kan få körningarna att skilja sig.
+function ensembleData(f, spread = () => 0, now = Date.now()) {
+  const t0 = Math.floor(now / 86400000) * 86400000;
+  const hourly = { time: [] };
+  for (let i = 0; i < 360; i++) hourly.time.push((t0 + i * H) / 1000);
+  for (let k = 0; k <= 50; k++) {
+    const sfx = k === 0 ? "" : `_member${String(k).padStart(2, "0")}`;
+    hourly["temperature_2m" + sfx] = hourly.time.map(s => f(s * 1000).temp + spread(k));
+    hourly["relative_humidity_2m" + sfx] = hourly.time.map(s => f(s * 1000).rh);
+    hourly["surface_pressure" + sfx] = hourly.time.map(() => 1013);
+  }
+  return { hourly };
+}
+
 function okResponse(data) { return { ok: true, json: async () => data }; }
 
 /* Laddar appen i jsdom. `storage` är localStorage före start, `fetch` kan
@@ -76,6 +92,7 @@ async function loadApp({ storage = {}, wx = COLD_NIGHT, fetch, url = "https://gk
   vc.on("jsdomError", e => errors.push(e.message));
   vc.on("error", e => errors.push(String(e)));
   const data = weather(wx);
+  const ens = ensembleData(wx);
   const dom = new JSDOM(HTML, {
     url, runScripts: "dangerously", virtualConsole: vc,
     beforeParse(w) {
@@ -105,7 +122,7 @@ async function loadApp({ storage = {}, wx = COLD_NIGHT, fetch, url = "https://gk
         };
         return m;
       };
-      w.fetch = fetch || (async () => okResponse(data));
+      w.fetch = fetch || (async url => okResponse(String(url).includes("ensemble-api") ? ens : data));
       w.HTMLCanvasElement.prototype.getContext = () => chain();
       w.HTMLCanvasElement.prototype.toDataURL = () => "data:,";
       w.matchMedia = () => ({ matches: false });
@@ -548,6 +565,160 @@ describe("Hämtning och lagring", () => {
       assert.equal(cache.lat, 60);
       assert.equal(cache.hourly[0].temp, 5, "sparad prognos hör till fel plats");
     } finally { app.close(); }
+  });
+});
+
+describe("Kyla framåt (ensemblen)", () => {
+  const MILD = () => ({ temp: 4, rh: 80, wind: 2, dir: 270 });
+  const cards = app => [...app.$("outlookCards").children].map(c => c.textContent);
+  // Ensemblen hämtas efter prognosen; vänta tills den är inläst eller misslyckad.
+  const ensReady = async app => {
+    for (let i = 0; i < 100 && !app.run("ensFor(place) || ensError"); i++) await new Promise(r => setTimeout(r, 5));
+  };
+
+  test("ensemblen hämtas med unixtid från ECMWF, för vald plats", async () => {
+    const app = await loadApp();
+    try {
+      const u = new URL(app.run("ensembleUrl()"));
+      assert.equal(u.hostname, "ensemble-api.open-meteo.com");
+      assert.equal(u.searchParams.get("timeformat"), "unixtime");
+      assert.equal(u.searchParams.get("timezone"), null);
+      assert.equal(u.searchParams.get("models"), "ecmwf_ifs025");
+      assert.equal(u.searchParams.get("latitude"), app.run("place.lat.toFixed(4)"));
+    } finally { app.close(); }
+  });
+
+  test("alla körningar kalla ger fulla dygn och grön kant", async () => {
+    const app = await loadApp();
+    try {
+      await ensReady(app);
+      assert.equal(app.run("ens.m.length"), 51);
+      const c = cards(app);
+      assert.equal(c.length, 3);
+      assert.match(c[1], /≈ 168 h/, "dygn 4–10 är sju dygn kallt");
+      assert.match(c[1], /Chans till minst 12 h i sträck: över 95 %/);
+      assert.ok(app.$("outlookCards").children[1].classList.contains("go"));
+      // "Körning" betyder kanonpass i appen; ECMWF:s körningar heter varianter.
+      assert.doesNotMatch(app.$("outlook").textContent, /körning/i);
+      assert.match(app.$("outlookSum").textContent, /Kyla framåt/);
+    } finally { app.close(); }
+  });
+
+  test("varma körningar ger inga kalla timmar och ingen färg", async () => {
+    const app = await loadApp({ wx: MILD });
+    try {
+      await ensReady(app);
+      const c = cards(app);
+      assert.match(c[0], /^Närmaste 3 dygnen.*0 h/);
+      assert.match(c[1], /≈ 0 h/);
+      assert.match(c[1], /Chans till minst 12 h i sträck: under 5 %/);
+      assert.equal(app.$("outlookCards").children[1].className.trim(), "ocard");
+    } finally { app.close(); }
+  });
+
+  test("körningar som skiljer sig ger ett spann", async () => {
+    // Runt −2 °C luft: hälften av körningarna kalla, hälften inte.
+    const edge = () => ({ temp: -1, rh: 85, wind: 2, dir: 270 });
+    const ens = ensembleData(edge, k => (k - 25) * 0.2);
+    const data = weather(edge);
+    const app = await loadApp({ wx: edge, fetch: async url => okResponse(String(url).includes("ensemble-api") ? ens : data) });
+    try {
+      await ensReady(app);
+      const st = app.get(`ensembleStats(Date.now() + 3 * 86400000, Date.now() + 10 * 86400000, thresholds())`);
+      // Varje körning är jämnt kall eller jämnt mild, så spannet går från
+      // inga timmar till alla.
+      assert.equal(st.p10, 0, JSON.stringify(st));
+      assert.equal(st.p90, 168, JSON.stringify(st));
+      assert.ok(st.halfNight > 5 && st.halfNight < 46, JSON.stringify(st));
+      assert.equal(app.run("chanceText(0)"), "under 5 %");
+      assert.equal(app.run("chanceText(18 / 51)"), "ungefär 35 %");
+      assert.equal(app.run("chanceText(1)"), "över 95 %");
+    } finally { app.close(); }
+  });
+
+  test("kalibreringen och startgränsen gäller även ensemblen", async () => {
+    const app = await loadApp();
+    try {
+      await ensReady(app);
+      const from = "Date.now() + 3 * 86400000", to = "Date.now() + 10 * 86400000";
+      assert.equal(app.run(`ensembleStats(${from}, ${to}, thresholds()).median`), 168);
+      app.run("S.wbOffset = 10; renderAll()");
+      assert.equal(app.run(`ensembleStats(${from}, ${to}, thresholds()).median`), 0, "wbOffset gick förbi ensemblen");
+      assert.match(cards(app)[1], /≈ 0 h/);
+    } finally { app.close(); }
+  });
+
+  test("misslyckas ensemblen står beskedet och körfönstren kvar", async () => {
+    const data = weather(COLD_NIGHT);
+    const app = await loadApp({ fetch: async url => {
+      if (String(url).includes("ensemble-api")) throw new Error("offline");
+      return okResponse(data);
+    } });
+    try {
+      await ensReady(app);
+      assert.equal(app.run("ensError"), true);
+      assert.match(app.$("verdictWord").textContent, /^(Kör|Marginellt)$/);
+      assert.ok(app.$("windows").children.length > 0);
+      assert.doesNotMatch(app.$("windows").textContent, /Inget körfönster/);
+      assert.equal(app.$("err").textContent, "");
+      const c = cards(app);
+      assert.match(c[1], /gick inte att hämta/);
+      assert.match(c[1], /bara en prognos/);
+      assert.doesNotMatch(app.$("outlook").textContent, /körning/i);
+    } finally { app.close(); }
+  });
+
+  test("en ensemble för en annan plats visas inte", async () => {
+    const app = await loadApp();
+    try {
+      await ensReady(app);
+      app.run("ens.lat += 1; renderOutlook()");
+      assert.doesNotMatch(cards(app)[1], /≈/);
+      assert.equal(app.run("ensembleStats(Date.now(), Date.now() + 86400000 * 5, thresholds())"), null);
+    } finally { app.close(); }
+  });
+
+  test("ensemblen sparas litet och används utan nät, men bara på samma plats", async () => {
+    const first = await loadApp();
+    await ensReady(first);
+    const saved = first.win.localStorage.getItem("snowEnsemble");
+    const cache = first.win.localStorage.getItem("snowCache");
+    first.close();
+    assert.ok(saved, "ensemblen sparades inte");
+    assert.ok(saved.length < 150000, `sparkopian är ${saved.length} tecken`);
+    const offline = async () => { throw new Error("offline"); };
+    const app = await loadApp({ storage: { snowEnsemble: saved, snowCache: cache }, fetch: offline });
+    try {
+      await app.settle();
+      assert.match(cards(app)[1], /51 varianter/);
+    } finally { app.close(); }
+    const elsewhere = await loadApp({
+      storage: { snowEnsemble: saved, snowLat: "59.6547", snowLon: "12.5903", snowName: "Arvika" }, fetch: offline });
+    try {
+      await elsewhere.settle();
+      assert.equal(elsewhere.run("ensFor(place)"), false);
+    } finally { elsewhere.close(); }
+  });
+
+  test("en färsk ensemble hämtas inte igen", async () => {
+    let calls = 0;
+    const data = weather(COLD_NIGHT), ens = ensembleData(COLD_NIGHT);
+    const app = await loadApp({ fetch: async url => {
+      if (String(url).includes("ensemble-api")) { calls++; return okResponse(ens); }
+      return okResponse(data);
+    } });
+    try {
+      await ensReady(app);
+      app.run("fetchData()");
+      await app.settle();
+      assert.equal(calls, 1);
+    } finally { app.close(); }
+  });
+
+  test("service workern låter alla Open-Meteos adresser gå mot nätet", () => {
+    const ctx = { self: { addEventListener() {} }, caches: {}, fetch() {} };
+    vm.runInNewContext(SW + "\nthis.out = ['api', 'ensemble-api', 'seasonal-api'].map(h => hostIn(h + '.open-meteo.com', ALWAYS_NETWORK));", ctx);
+    assert.equal(JSON.stringify(ctx.out), "[true,true,true]");
   });
 });
 

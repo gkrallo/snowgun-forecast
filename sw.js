@@ -3,7 +3,7 @@
    finns täckning ute vid spåret. Väderdata cachas inte här — den hanteras av
    appens egen kopia i localStorage. */
 
-const VERSION = "snoprognos-v25";
+const VERSION = "snoprognos-v26";
 // barmark.json är med: efter varje ny version töms cachen, och utan filen
 // här stod Snödjup tom ute vid spåret tills någon öppnat fliken med nät.
 const SHELL = [
@@ -34,7 +34,10 @@ const LIBS = [
 
 // Dessa ska alltid gå mot nätet: färsk data är hela poängen, och OSM:s
 // användarvillkor tillåter inte att man cachar kartrutor i bulk.
-const ALWAYS_NETWORK = ["api.open-meteo.com", "nominatim.openstreetmap.org",
+// open-meteo.com med underdomäner: prognosen (api.), ensemblen (ensemble-api.)
+// och säsongsprognosen (seasonal-api.). "api.open-meteo.com" täckte inte de två
+// senare, eftersom "ensemble-api" inte är en underdomän till "api".
+const ALWAYS_NETWORK = ["open-meteo.com", "nominatim.openstreetmap.org",
                         "tile.openstreetmap.org", "arcgisonline.com"];
 
 // Värdnamnet självt eller en underdomän. Med bara endsWith räknades också
