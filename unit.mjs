@@ -60,7 +60,8 @@ function weather(f, now = Date.now()) {
     }
     return o;
   };
-  return { hourly: block(H, 240), minutely_15: block(H / 4, 288) };
+  // 15 dygn timvis, som Open-Meteo brukar ge när appen ber om 16.
+  return { hourly: block(H, 360), minutely_15: block(H / 4, 288) };
 }
 
 const COLD_NIGHT = () => ({ temp: -6, rh: 70, wind: 3, dir: 270 });
@@ -464,6 +465,30 @@ describe("Hämtning och lagring", () => {
       }
       const d = app.get("mapBlock({ time: [1700000000], temperature_2m: [-5], relative_humidity_2m: [80], wind_speed_10m: [2], wind_direction_10m: [90] })");
       assert.equal(d[0].x, 1700000000000);
+    } finally { app.close(); }
+  });
+
+  test("prognosen hämtas 16 dygn fram, men körfönster räknas bara tio", async () => {
+    // Kallt först efter elva dygn. Grafen ska ha det, körfönstren inte.
+    const lateCold = ts => ts > Date.now() + 11 * 24 * H
+      ? { temp: -8, rh: 70, wind: 2, dir: 270 } : { temp: 4, rh: 80, wind: 2, dir: 270 };
+    const app = await loadApp({ wx: lateCold });
+    try {
+      assert.match(app.run(`buildUrl("hourly")`), /forecast_days=16/);
+      assert.match(app.run(`buildUrl("fine")`), /forecast_days=3/);
+      assert.ok(app.run("series[series.length - 1].x") > Date.now() + 14 * 24 * H, "grafen når inte femton dygn");
+      assert.match(app.$("windows").textContent, /Inget körfönster inom 10 dygn/);
+      assert.notEqual(app.$("verdictWord").textContent, "Kör");
+      assert.ok(app.win.document.querySelector('.rangebar button[data-h="360"]'), "knappen 15 dygn saknas");
+    } finally { app.close(); }
+  });
+
+  test("MET Nordic-markeringen visas bara i Norden", async () => {
+    const app = await loadApp();
+    try {
+      assert.ok(app.run("metNordicEnd()") > Date.now(), "saknas vid Sparbanksspåret");
+      app.run(`dataPlace = { lat: 46.5, lon: 11.3 }`);
+      assert.equal(app.run("metNordicEnd()"), null, "visas i Alperna");
     } finally { app.close(); }
   });
 

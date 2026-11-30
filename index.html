@@ -339,13 +339,14 @@ button{font-family:inherit}
     <button data-h="72">3 dygn</button>
     <button data-h="120">5 dygn</button>
     <button data-h="240" class="active">10 dygn</button>
+    <button data-h="360">15 dygn</button>
   </div>
   <div class="chartbox">
     <div id="loading"><div class="spin"></div><span>Hämtar väderdata…</span></div>
     <canvas id="mainChart"></canvas>
   </div>
   <div class="chartread" id="chartReadout"><span class="hint">Tryck i grafen för att läsa av en tidpunkt.</span></div>
-  <p class="caption">Blå yta = våttemperatur under startgränsen. Pilarna pekar dit vinden blåser. Nyp eller scrolla för att zooma, dra för att panorera.</p>
+  <p class="caption">Blå yta = våttemperatur under startgränsen. Pilarna pekar dit vinden blåser. Efter tio dygn är linjen streckad och ytan grå: där räknas inga körfönster, kurvan visar bara riktningen. Nyp eller scrolla för att zooma, dra för att panorera.</p>
 </div>
 
 <div class="panel" id="panelHours" role="tabpanel" hidden>
@@ -724,7 +725,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -758,7 +759,14 @@ let place = {
 };
 let favorites = safeParse(localStorage.getItem("snowFavorites"), []);
 
-let hourly = [];      // hela 10-dygnsprognosen, 1 h upplösning
+// Prognosen hämtas 16 dygn fram (Open-Meteo ger i regel 15, där ECMWF slutar),
+// men beskedet och körfönstren räknar bara tio. Efter tio dygn är en enda
+// körning för osäker för att lova ett körfönster; där visar grafen bara
+// riktningen. Beslutat 30 november 2026, se matdata/bedomning-langtidsprognos.md.
+const FORECAST_DAYS = 16;
+const WINDOW_DAYS = 10;
+
+let hourly = [];      // hela prognosen, 1 h upplösning, FORECAST_DAYS dygn
 let fine = [];        // 15-minutersdata för de närmaste dygnen
 let series = [];      // fine + hourly hopslagna, det vi räknar på
 let fetchedAt = null;
@@ -1021,7 +1029,7 @@ function buildUrl(kind) {
     timeformat: "unixtime",
     models: "best_match"
   });
-  if (kind === "hourly") { q.set("hourly", VARS); q.set("forecast_days", "10"); }
+  if (kind === "hourly") { q.set("hourly", VARS); q.set("forecast_days", String(FORECAST_DAYS)); }
   else { q.set("minutely_15", VARS); q.set("forecast_days", "3"); }
   return `${base}?${q}`;
 }
@@ -2587,10 +2595,10 @@ function renderWindows() {
   box.innerHTML = "";
   if (!series.length) return;
   const now = Date.now();
-  const wins = findWindows(now, now + 10 * 86400000).slice(0, 5);
+  const wins = findWindows(now, now + WINDOW_DAYS * 86400000).slice(0, 5);
 
   if (!wins.length) {
-    box.innerHTML = `<div class="win none"><span>Inget körfönster inom 10 dygn</span><span class="d">för varmt eller för blåsigt</span></div>`;
+    box.innerHTML = `<div class="win none"><span>Inget körfönster inom ${WINDOW_DAYS} dygn</span><span class="d">för varmt eller för blåsigt</span></div>`;
     return;
   }
   wins.forEach((w, i) => {
@@ -2729,18 +2737,51 @@ function axisLabel(ts) {
     : clock(ts);
 }
 
+// MET Nordic räknas bara över Norden och Baltikum, 2,5 dygn fram från en
+// körning som varje timme. Senaste körningen är någon timme gammal när appen
+// hämtar, så slutet hamnar ungefär 58 timmar efter hämtningen. Open-Meteo
+// säger inte exakt var skarven går; markeringen är en ungefärlig vink om var
+// den skarpaste modellen tar slut. Rutan är grov med flit — utanför den visas
+// ingen markering hellre än en felaktig.
+function metNordicEnd() {
+  if (!fetchedAt || !dataPlace) return null;
+  const { lat, lon } = dataPlace;
+  if (lat < 54.5 || lat > 71.5 || lon < 4 || lon > 32) return null;
+  return fetchedAt + 58 * 3600000;
+}
+
 function renderMainChart() {
   const th = thresholds();
   const ctx = $("mainChart").getContext("2d");
   if (mainChart) mainChart.destroy();
   const src = series;
   const d = datasetsFrom(src);
+  // Samma gräns som körfönstren: efter den lovar appen ingenting.
+  const beyond = Date.now() + WINDOW_DAYS * 86400000;
+  const nordicEnd = metNordicEnd();
+  const annotations = {
+    zone: { type: "box", yMin: -60, yMax: th.base, backgroundColor: "rgba(63,185,240,.13)", borderWidth: 0, yScaleID: "y" },
+    limit: { type: "line", yMin: th.base, yMax: th.base, borderColor: "rgba(63,185,240,.65)", borderWidth: 1, borderDash: [3, 3],
+      label: { display: true, content: `start ${fmt(th.base)}°`, position: "start", backgroundColor: "transparent", color: "#3fb9f0", font: { size: 10 } } },
+    target: { type: "line", yMin: th.target, yMax: th.target, borderColor: "rgba(96,165,250,.45)", borderWidth: 1, borderDash: [2, 5],
+      label: { display: true, content: `kvalitet ${S.quality} ${fmt(th.target)}°`, position: "end", backgroundColor: "transparent", color: "#60a5fa", font: { size: 10 } } },
+    // Grå yta efter tio dygn. Utan xMax når den grafens högra kant.
+    beyond: { type: "box", xMin: beyond, xScaleID: "x", backgroundColor: "rgba(147,164,189,.10)", borderWidth: 0,
+      label: { display: true, content: "osäkrare", position: { x: "start", y: "start" }, color: "#93a4bd", font: { size: 10 } } }
+  };
+  if (nordicEnd) annotations.nordic = {
+    type: "line", xMin: nordicEnd, xMax: nordicEnd, xScaleID: "x", borderColor: "rgba(147,164,189,.45)", borderWidth: 1, borderDash: [2, 4],
+    label: { display: true, content: "MET Nordic slutar ≈", position: "end", backgroundColor: "transparent", color: "#93a4bd", font: { size: 10 } }
+  };
 
   mainChart = new Chart(ctx, {
     type: "line",
     data: {
       datasets: [
-        { label: "Våttemperatur", data: d[0], borderColor: "#3fb9f0", borderWidth: 2.5, pointRadius: 0, tension: .25, yAxisID: "y" },
+        { label: "Våttemperatur", data: d[0], borderColor: "#3fb9f0", borderWidth: 2.5, pointRadius: 0, tension: .25, yAxisID: "y",
+          // Streckad och blekare efter tio dygn, så att den inte läses som lika säker.
+          segment: { borderDash: c => c.p0.parsed.x >= beyond ? [6, 4] : undefined,
+                     borderColor: c => c.p0.parsed.x >= beyond ? "rgba(63,185,240,.55)" : undefined } },
         { label: "Lufttemperatur", data: d[1], borderColor: "#8697b3", borderWidth: 1, borderDash: [4, 4], pointRadius: 0, tension: .25, yAxisID: "y" },
         { label: "Medelvind", data: d[2], borderColor: "rgba(240,180,41,.65)", backgroundColor: "rgba(240,180,41,.10)", fill: true, borderWidth: 1, pointRadius: 0, tension: .25, yAxisID: "y1" },
         { label: "Byvind", data: d[3], borderColor: "rgba(240,180,41,.9)", borderDash: [3, 3], borderWidth: 1, pointRadius: 0, tension: .25, yAxisID: "y1" }
@@ -2760,15 +2801,7 @@ function renderMainChart() {
       },
       plugins: {
         legend: { display: false },
-        annotation: {
-          annotations: {
-            zone: { type: "box", yMin: -60, yMax: th.base, backgroundColor: "rgba(63,185,240,.13)", borderWidth: 0, yScaleID: "y" },
-            limit: { type: "line", yMin: th.base, yMax: th.base, borderColor: "rgba(63,185,240,.65)", borderWidth: 1, borderDash: [3, 3],
-              label: { display: true, content: `start ${fmt(th.base)}°`, position: "start", backgroundColor: "transparent", color: "#3fb9f0", font: { size: 10 } } },
-            target: { type: "line", yMin: th.target, yMax: th.target, borderColor: "rgba(96,165,250,.45)", borderWidth: 1, borderDash: [2, 5],
-              label: { display: true, content: `kvalitet ${S.quality} ${fmt(th.target)}°`, position: "end", backgroundColor: "transparent", color: "#60a5fa", font: { size: 10 } } }
-          }
-        },
+        annotation: { annotations },
         zoom: {
           pan: { enabled: true, mode: "x", onPanComplete: onViewChange },
           zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: "x", onZoomComplete: onViewChange }
@@ -2805,10 +2838,17 @@ function fillReadout(tooltip) {
     (status ? ` · ${status}` : "") + `<br>` +
     `Luft ${fmt(temp)} °C · RF ${Number.isFinite(rh) ? rh : "–"} % · ` +
     (w ? `vind ${fmt(w.parsed.y)} m/s från ${dirName(w.raw.dir)}, tvärs ${fmt(w.raw.cross)} · ` : "") +
-    `byar ${fmt(gust)} m/s`;
+    `byar ${fmt(gust)} m/s` +
+    (x >= Date.now() + WINDOW_DAYS * 86400000
+      ? `<br><span class="hint">Mer än ${WINDOW_DAYS} dygn fram: en enda modellkörning, ta den som en riktning.</span>` : "");
 }
 
 function onViewChange({ chart }) {
+  // Över sex dygn: ett streck per midnatt, så att axeln visar datum. Annars
+  // valde Chart.js åtta eller elva timmars steg som aldrig träffade midnatt,
+  // och femtondygnsgrafen hade inte ett enda datum.
+  const long = chart.scales.x.max - chart.scales.x.min > 6 * 86400000;
+  chart.options.scales.x.time.unit = long ? "day" : undefined;
   const src = chartSource(chart.scales.x.min, chart.scales.x.max);
   const d = datasetsFrom(src);
   chart.data.datasets.forEach((ds, i) => { ds.data = d[i]; });
@@ -3216,7 +3256,8 @@ const INFO = {
 
   c6: `
     <h3>Var siffrorna kommer ifrån</h3>
-    <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det normalt MET Nordic på kort sikt och en europeisk modell längre fram. Appen hämtar två serier: kvartsvis upplösning för de närmaste dygnen och timvis i tio dygn, och slår ihop dem så att kalkylen har finupplösning så långt den räcker.</p>
+    <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det MET Nordic (1 km) de första två och ett halvt dygnen och sedan de globala modellerna från ECMWF, DWD och NOAA. Appen hämtar två serier: kvartsvärden för de närmaste tre dygnen och timvis så långt prognosen räcker, i regel femton dygn. De slås ihop så att kalkylen har finupplösning så långt den räcker. I Norden räknar modellerna inte i kvartar; där delar Open-Meteo upp timvärdena.</p>
+    <p>Beskedet och körfönstren räknar bara ${WINDOW_DAYS} dygn fram. Därefter visar grafen kurvan streckad på grå botten. Den kommer från en enda modellkörning och kan ändras mycket från en dag till nästa. Använd den för att se om kylan är på väg, inte för att planera ett pass.</p>
     <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Stulls approximation från 2011 är snabbare men räknar upp till en halv grad för kallt när luften är fuktig. Den finns kvar som alternativ under ⚙️ om ni vill jämföra.</p>
 
     <h3>Vad modellen inte vet</h3>
