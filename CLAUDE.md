@@ -445,7 +445,12 @@ jsDelivr med låst version, hela sökvägen till filen och `integrity` i
 vid installationen — annars saknas de första gången appen öppnas utan nät,
 och utan Chart.js startar den inte. Byts en version: räkna om summan
 (kommandot står i `index.html`) och ändra på båda ställena. `unit.mjs` fäller
-den som ändrar bara det ena. `barmark.json` ligger i `SHELL` av samma skäl.
+den som ändrar bara det ena. `barmark.json` och `normal.json` ligger i
+`SHELL` av samma skäl.
+
+**En gång om året, i maj** när vintern är slut: flytta `FIRST`/`LAST` i
+`normal.mjs` en vinter fram, kör `node normal.mjs` och ge ut en ny version.
+Annars blir "ett vanligt år" sakta äldre.
 
 En installerad app laddas nästan aldrig om — telefonen håller den vid liv.
 Därför frågar appen efter en ny service worker när den kommer fram på
