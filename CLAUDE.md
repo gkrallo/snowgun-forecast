@@ -310,6 +310,11 @@ Firestore-dokument. Läs dem som bakgrund, inte som beslut.
   villkor.
 - **Varvsömmen i täckningen.** `gunCoverage` går förbi sömmen på en sluten
   slinga. Sömmen ligger 4 m från brunn 14, där en fläkt "täckte 39 m".
+- **Grafens startanimation.** Huvudgrafen skapas med hela prognosen och
+  flyttas direkt till vald vy utan animation, men Chart.js startanimation
+  löpte vidare mot de gamla lägena. Från version 25, när prognosen blev 16
+  dygn, stod kurvor, gränslinjer och den grå ytan fel på telefonen tills
+  någon drog i grafen. Huvudgrafen har `animation: false` sedan version 27.
 - **Aggregat ändrar mer än kartan.** Placeras, flyttas eller tas en kanon
   bort ska `gunsChanged` anropas, så att körfönster och grafer följer med.
 - **En sparad brunnslista tar över för gott.** Är brunnarna desamma som

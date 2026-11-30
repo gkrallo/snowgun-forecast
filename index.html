@@ -744,7 +744,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -3068,6 +3068,13 @@ function renderMainChart() {
     },
     options: {
       responsive: true, maintainAspectRatio: false,
+      // Ingen animation. Grafen skapas med hela prognosen och flyttas direkt
+      // till vald vy (setRange) utan animation — men startanimationen löpte
+      // vidare mot de gamla lägena. Kurvor, gränslinjer och den grå ytan
+      // hamnade där de skulle stått i en 16-dygnsgraf, och rättade sig först
+      // när någon drog i grafen. Med tio dygns data låg lägena nästan på
+      // varandra; felet syntes när prognosen blev 16 dygn (version 25).
+      animation: false,
       interaction: { mode: "index", axis: "x", intersect: false },
       scales: {
         x: { type: "time", time: { minUnit: "hour", tooltipFormat: "EEE d MMM HH:mm", displayFormats: { hour: "HH:mm", day: "d MMM" } },

@@ -500,6 +500,17 @@ describe("Hämtning och lagring", () => {
     } finally { app.close(); }
   });
 
+  test("huvudgrafen animeras inte", async () => {
+    // Startanimationen löpte vidare efter att grafen flyttats till vald vy,
+    // och på telefonen stod kurvorna fel tills någon drog i grafen.
+    const app = await loadApp();
+    try {
+      const main = app.win.__charts.find(c => c.data.datasets[0]?.label === "Våttemperatur");
+      assert.ok(main, "huvudgrafen saknas");
+      assert.equal(main.options.animation, false);
+    } finally { app.close(); }
+  });
+
   test("MET Nordic-markeringen visas bara i Norden", async () => {
     const app = await loadApp();
     try {
