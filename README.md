@@ -21,9 +21,12 @@ Rutan *Kyla framåt* under körfönstren räknar kalla timmar (våttemperatur un
 startgränsen, vinden oräknad) i tre perioder: närmaste tre dygnen ur appens
 prognos, dygn 4–10 och 11–15 ur ECMWF:s 51 varianter av prognosen. Varje kort
 visar det mest troliga antalet timmar, spannet för åtta av tio varianter och
-chansen till minst tolv kalla timmar i sträck. Under korten står veckorna
-därefter ur ECMWF:s månadsprognos, bara som riktning: kallare, nära eller
-varmare än normalt. Grafen går att visa femton dygn fram, med två blå band
+chansen till minst tolv kalla timmar i sträck. De visar också *ett vanligt
+år*: hur många kalla timmar samma dagar har haft under de senaste trettio
+vintrarna, och om prognosen ger mer eller mindre kyla än så. Under korten
+står veckorna därefter ur ECMWF:s månadsprognos, bara som riktning: kallare,
+nära eller varmare än normalt. Där står också hur många kalla timmar en
+vanlig sådan vecka ger. Grafen går att visa femton dygn fram, med två blå band
 som visar hur varianterna sprider sig.
 
 **I stunden — måste vi stoppa i natt?**
@@ -218,7 +221,8 @@ Kartrutor cachas inte av service workern, varken Esris eller OSM:s.
 
 [Open-Meteo](https://open-meteo.com/), fri icke-kommersiell användning,
 licens CC BY 4.0. Ensemblen och månadsprognosen bygger på data från
-[ECMWF](https://www.ecmwf.int/).
+[ECMWF](https://www.ecmwf.int/). Ett vanligt år innehåller bearbetad
+information från Copernicus Climate Change Service (ERA5).
 
 | Anrop | Vad | När |
 | --- | --- | --- |
@@ -233,6 +237,15 @@ Ensemblen: `temperature_2m`, `relative_humidity_2m`, `surface_pressure`.
 Våttemperaturen räknas av appen själv, för varje variant också, med samma
 formel och kalibrering. Open-Meteos färdiga `wet_bulb_temperature_2m` används
 inte: den ligger nära Stull och går förbi kalibreringen.
+
+**Ett vanligt år** hämtas inte från Open-Meteo i telefonen. `normal.mjs`
+hämtar 30 vintrar ur ERA5 (`archive-api.open-meteo.com`, `models=era5`) en
+gång och sparar dem som `normal.json`, ungefär 50 kB. Kör om den i maj när en
+vinter är klar och flytta `FIRST`/`LAST` ett år:
+
+```
+node normal.mjs
+```
 
 Ensemblen och månadsprognosen hämtas efter beskedet och för sig. Misslyckas
 de visas bara mindre under *Kyla framåt*; beskedet och körfönstren påverkas
@@ -274,6 +287,8 @@ gammal kod. `unit.mjs` fäller den som bara höjer den ena.
 | `manifest.json` | Namn, ikoner och fristående läge. |
 | `sw.js` | Offline-cache. |
 | `barmark.json` | Den inmätta marken under snön, ruta för ruta. |
+| `normal.json` | Kalla timmar per dygn under trettio vintrar, för *ett vanligt år*. |
+| `normal.mjs` | Räknar fram `normal.json` ur ERA5. Körs för hand en gång om året. |
 | `docs/` | Fältinstruktionen för barmarksmätningen och inställningarna för efterberäkningen. |
 | `icon-192.png`, `icon-512.png` | Appikoner. |
 | `icon-maskable-512.png` | Ikon med marginal för Androids runda masker. |
@@ -297,7 +312,7 @@ startar service workern precis som på GitHub Pages.
 
 `node unit.mjs` kontrollerar beräkningarna: våttemperatur, startgränser,
 sidodrift, körfönster, varvdetektering, täckning, brunnar, lagring,
-ensemblen, månadsprognosen och service worker. Den laddar hela appen i en låtsasbrowser (jsdom) med påhittat
+ensemblen, månadsprognosen, ett vanligt år och service worker. Den laddar hela appen i en låtsasbrowser (jsdom) med påhittat
 väder. Chart.js, Leaflet och `fetch` byts mot attrapper, så inga riktiga
 nätanrop görs. Kör den före varje utgåva.
 

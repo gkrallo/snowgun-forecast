@@ -120,6 +120,7 @@ button{font-family:inherit}
 .wk{display:flex; justify-content:space-between; gap:10px; font-size:.84rem; padding:5px 0; border-top:1px solid var(--line); color:var(--ink-dim)}
 .wk .w{flex:0 0 auto; font-weight:650; color:var(--ink-dim)}
 .wk.cold .w{color:var(--ice)}
+.wk .n{display:block; font-weight:400; font-size:.74rem; color:var(--ink-faint); text-align:right}
 .wk.warm .w{color:var(--stop)}
 
 /* tabs */
@@ -751,7 +752,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -1455,6 +1456,102 @@ function laterWeeks(now) {
   return weeks.t.map((x, i) => ({ x, a: weeks.a[i] }))
     .filter(w => w.x + 7 * 86400000 > now + 15 * 86400000)
     .slice(0, 4);
+}
+
+/* ==========================================================================
+   6d. ETT VANLIGT ÅR — KALLA TIMMAR UR ERA5
+   --------------------------------------------------------------------------
+   Så att korten kan jämföras med hur det brukar vara: hur många kalla timmar
+   hade samma dagar under de senaste trettio vintrarna? normal.json räknas
+   fram en gång om året av normal.mjs (där står också varför just ERA5) och
+   gäller bara för anläggningen — inom NORMAL_KM från den visas den, annars
+   inte. ERA5:s rutor är ungefär 25 km.
+
+   Filen har för varje vinter och dygn antalet timmar under ett antal fasta
+   nivåer av rå våttemperatur. Appen läser av mellan nivåerna vid
+   startgränsen minus kalibreringen: normalen är okalibrerad, så gränsen
+   flyttas i stället för värdena. Då följer den vattentemperatur, startgräns
+   och kalibrering precis som korten. Den är räknad psykrometriskt; väljer
+   någon Stull under ⚙️ ger korten något fler kalla timmar än normalen.
+
+   Ett vanligt år = medianen av vintrarna, "hälften av vintrarna" = den
+   mellersta hälften. Spridningen mellan åren är enorm — december har haft
+   allt från en till sexhundra kalla timmar — så spannet säger mer än siffran.
+   ========================================================================== */
+
+const NORMAL_FORMAT = "snoprognos-normal-1";
+const NORMAL_KM = 25;
+
+let normal = null;    // normal.json som den kom: { lat, lon, levels, winters: { år: tecken } }
+
+async function loadNormal() {
+  try {
+    const r = await fetch("./normal.json");
+    if (!r || !r.ok) return;
+    const j = await r.json();
+    if (j && j.format === NORMAL_FORMAT && Array.isArray(j.levels) && j.levels.length > 1 &&
+        j.winters && typeof j.winters === "object") normal = j;
+  } catch { /* utan filen visas helt enkelt ingen normal */ }
+  renderOutlook();
+}
+
+function normalNear(p) {
+  return !!normal && haversine([p.lat, p.lon], [normal.lat, normal.lon]) <= NORMAL_KM * 1000;
+}
+
+// Kalla timmar mellan två tidpunkter, samma kalenderdagar varje vinter.
+// Dygnen är UTC-dygn; ett dygn som bara delvis ligger i perioden räknas med
+// sin andel. Den 29 februari läses som 1 mars de år som inte har någon.
+function normalStats(from, to, th) {
+  if (!normalNear(place) || !(to > from)) return null;
+  const lv = normal.levels, D = 86400000;
+  const raw = th.base - S.wbOffset;
+  if (!(raw >= lv[0] && raw <= lv[lv.length - 1])) return null;
+  let li = 0;
+  while (li < lv.length - 2 && raw > lv[li + 1]) li++;
+  const f = (raw - lv[li]) / (lv[li + 1] - lv[li]);
+  const sums = [];
+  for (const [ys, s] of Object.entries(normal.winters)) {
+    const y = Number(ys);
+    if (!Number.isInteger(y) || typeof s !== "string") continue;
+    let sum = 0, ok = true;
+    for (let d = Math.floor(from / D) * D; d < to && ok; d += D) {
+      const share = (Math.min(to, d + D) - Math.max(from, d)) / D;
+      const day = new Date(d), m = day.getUTCMonth();
+      // Vintern börjar 15 oktober hösten y.
+      const idx = Math.round((Date.UTC(m >= 9 ? y : y + 1, m, day.getUTCDate()) - Date.UTC(y, 9, 15)) / D);
+      const at = idx * lv.length + li;
+      if (idx < 0 || (idx + 1) * lv.length > s.length) { ok = false; break; }
+      const a = parseInt(s[at], 25), b = parseInt(s[at + 1], 25);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) { ok = false; break; }
+      sum += share * (a + f * (b - a));
+    }
+    if (ok) sums.push(sum);
+  }
+  // Utanför 15 oktober–15 april saknas dygnen, och då ingen normal alls.
+  if (sums.length < 20) return null;
+  sums.sort((x, y) => x - y);
+  return { count: sums.length, median: pct(sums, 0.5), p25: pct(sums, 0.25), p75: pct(sums, 0.75) };
+}
+
+// Prognosen mot normalen. Två timmars marginal, så att tre kalla timmar en
+// novembervecka då nästan alla år hade noll inte blir "mer kyla än vanligt".
+function normalWord(v, ns) {
+  if (v > ns.p75 + 2) return "mer kyla än vanligt";
+  if (v < ns.p25 - 2) return "mindre kyla än vanligt";
+  return "ungefär som vanligt";
+}
+
+function normalLine(ns, v) {
+  return `<p>Ett vanligt år: ${hoursText(ns.median)} — hälften av vintrarna ${Math.round(ns.p25)}–${hoursText(ns.p75)}` +
+    (Number.isFinite(v) ? `. Nu: <b>${normalWord(v, ns)}</b>` : "") + `</p>`;
+}
+
+// "1996/97–2025/26": vintrarna i filen, så att texten följer med när den räknas om.
+function normalYears() {
+  const ys = Object.keys(normal.winters).map(Number).filter(Number.isInteger).sort((a, b) => a - b);
+  const w = y => `${y}/${String((y + 1) % 100).padStart(2, "0")}`;
+  return ys.length ? `${w(ys[0])}–${w(ys[ys.length - 1])}` : "";
 }
 
 /* ==========================================================================
@@ -2964,6 +3061,7 @@ function renderOutlook() {
 
   // Närmaste tre dygnen: appens prognos, samma som körfönstren bygger på.
   const near = detIn(now, now + 3 * D);
+  const nearNs = near.length ? normalStats(now, now + 3 * D, th) : null;
   if (near.length) {
     const c = coldHours(near, th);
     const level = c.longest >= 12 ? "go" : c.base > 0 ? "warn" : "";
@@ -2971,6 +3069,7 @@ function renderOutlook() {
       `<span class="big num">${hoursText(c.base)}</span>` +
       `<p>kalla timmar, varav ${hoursText(c.target)} kallt nog för kvalitet ${S.quality}</p>` +
       `<p>Längsta i sträck: ${hoursText(c.longest)}</p>` +
+      (nearNs ? normalLine(nearNs, c.base) : "") +
       `<p class="src">Samma prognos som grafen och körfönstren</p></div>`);
     sums.push(hoursText(c.base));
   } else sums.push("–");
@@ -2983,11 +3082,13 @@ function renderOutlook() {
     if (st) {
       const share = st.halfNight / st.count;
       const level = share >= 0.6 ? "go" : share >= 0.2 ? "warn" : "";
+      const ns = normalStats(from, st.end, th);
       cards.push(`<div class="ocard ${level}"><span class="k">${title} · ${dateRange(from, st.end)}</span>` +
         `<span class="big num">≈ ${hoursText(st.median)}</span>` +
         `<p>kalla timmar, mest troligt — men allt mellan ${Math.round(st.p10)} och ${hoursText(st.p90)} är fullt möjligt</p>` +
         `<p>Chans till minst 12 h i sträck: <b>${chanceText(share)}</b></p>` +
         `<p>Kallt nog för kvalitet ${S.quality}: ≈ ${hoursText(st.targetMedian)}</p>` +
+        (ns ? normalLine(ns, st.median) : "") +
         `<p class="src">${st.count} varianter av ECMWF:s prognos${detTxt ? " · " + detTxt : ""}</p></div>`);
       sums.push("≈" + hoursText(st.median));
     } else {
@@ -3011,7 +3112,11 @@ function renderOutlook() {
         const ww = weekWord(w.a);
         // Veckan börjar måndag 00 UTC, alltså 01 svensk tid. Till söndagen,
         // inte till nästa måndag: annars stod det "14–21 dec".
-        return `<div class="wk ${ww.cls}"><span>v. ${isoWeek(w.x)} · ${dateRange(w.x, w.x + 6 * D + 1)}</span><span class="w">${ww.word}</span></div>`;
+        // Vad en vanlig sådan vecka ger, så att "nära normalt" får en
+        // storlek: en normal decembervecka har ändå kalla timmar.
+        const ns = normalStats(w.x, w.x + 7 * D, th);
+        const usual = ns ? `<span class="n">vanligt år: ${Math.round(ns.median)} kalla timmar</span>` : "";
+        return `<div class="wk ${ww.cls}"><span>v. ${isoWeek(w.x)} · ${dateRange(w.x, w.x + 6 * D + 1)}</span><span class="w">${ww.word}${usual}</span></div>`;
       }).join("")
     : "";
   const age = ensFor(place) ? Math.round((now - ens.at) / 3600000) : null;
@@ -3021,6 +3126,8 @@ function renderOutlook() {
     `"Fullt möjligt" är det spann som åtta av tio varianter hamnar inom, "chans" är hur stor andel av dem som har tolv kalla timmar i sträck` +
     (age === null ? "." : ` (hämtade ${age < 1 ? "nyss" : `för ${age} h sedan`}).`) +
     ` Ju längre fram, desto viktigare är spannet jämfört med siffran i mitten.` +
+    (normalNear(place) ? ` Ett vanligt år är medianen av ${Object.keys(normal.winters).length} vintrar (${normalYears()}) ur ERA5, samma dagar och samma startgräns. ` +
+      `Hälften av vintrarna hamnar i spannet efter. Kylan kommer i perioder, så samma vecka kan ha noll kalla timmar ett år och hundra ett annat — spannet säger mer än siffran.` : "") +
     (later.length ? ` Veckorna därefter är ECMWF:s månadsprognos, bara riktningen. ` +
       `En normal december har ett medel runt noll — det ger ändå kalla nätter, så "nära normalt" betyder inte ingen snö.` : "");
 }
@@ -3754,7 +3861,8 @@ const INFO = {
     <p>Samma varianter syns i grafen som <b>två blå band</b> från tre dygn fram. Det mörkare rymmer hälften av varianterna, det ljusare åtta av tio. Ett smalt band betyder att ECMWF är ganska säker; ett brett att allt kan hända. Trycker man i grafen står spannen under avläsningen.</p>
     <p><b>Varför ligger linjen utanför bandet?</b> Efter de första två och ett halvt dygnen är linjen ECMWF:s huvudprognos — samma institut som varianterna, men en enda beräkning. Den är en möjlig utveckling bland många, inte facit. Eftersom det mörka bandet bara rymmer mittenhälften av varianterna ligger halva varianterna själva utanför det, och linjen borde hamna utanför ungefär varannan gång. Den gör det ofta ännu oftare, av två skäl: huvudprognosen räknas finare (9 km och varje timme) än varianterna (25 km, var tredje till sjätte timme), så korta värmetoppar och köldknäppar slätas ut i bandet; och varianterna är kända för att vara något för eniga om temperaturen nära marken. När linjen ligger långt utanför bandet är det ett tecken på att just den prognosen är osäker där — lita då mer på banden och på korten under Kyla framåt.</p>
     <p>Under korten står <b>veckorna därefter</b>, ur ECMWF:s månadsprognos. Den säger bara om veckan ser ut att bli kallare, varmare eller nära det normala för årstiden, med en halv grad som gräns. Så långt fram är prognosen svag, och värdena är inte justerade för platsen — se det som en riktning för planeringen, inte ett löfte. Går månadsprognosen inte att hämta visas inga veckor.</p>
-    <p>Väderdata: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, licens CC BY 4.0. Ensemblen bygger på data och produkter från ECMWF (www.ecmwf.int).</p>
+    <p><b>Ett vanligt år</b> på korten är hur många kalla timmar samma dagar har haft under de senaste trettio vintrarna, med samma startgräns och kalibrering som korten. Siffran är medianen: hälften av vintrarna hade fler, hälften färre. Spannet efter är den mellersta hälften av vintrarna. Åren skiljer sig enormt — en december har haft en enda kall timme och en annan över sexhundra — så det är spannet som säger något. "Mer kyla än vanligt" betyder att prognosen ligger över det spannet, "mindre" att den ligger under. Vid veckorna står vad en vanlig sådan vecka brukar ge, så att "nära normalt" får en storlek. Historiken kommer ur ERA5, en omräkning av vädret timme för timme sedan 1940 från Copernicus och ECMWF, i rutor på ungefär 25 km. Mot SMHI:s mätningar i Hällum och Såtenäs gav den ungefär rätt antal kalla timmar, vid Såtenäs närmast Vänern något för få. Normalen är räknad för anläggningen och visas bara inom ${NORMAL_KM} km från den.</p>
+    <p>Väderdata: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, licens CC BY 4.0. Ensemblen bygger på data och produkter från ECMWF (www.ecmwf.int). Ett vanligt år innehåller bearbetad information från Copernicus Climate Change Service (ERA5).</p>
     <p>Våttemperaturen räknas ut ur lufttemperatur, relativ luftfuktighet och lufttryck genom att lösa den psykrometriska jämvikten numeriskt. Det ger under ett par tiondels grads fel mot tabellvärden. Stulls approximation från 2011 är snabbare men räknar upp till en halv grad för kallt när luften är fuktig. Den finns kvar som alternativ under ⚙️ om ni vill jämföra.</p>
 
     <h3>Vad modellen inte vet</h3>
@@ -5656,6 +5764,7 @@ function init() {
   fillSettingsForm();
   ens = loadEnsemble();
   weeks = loadWeeks();
+  loadNormal();
   // Öppen eller hopfälld som sist. Bara en bekvämlighet; går det inte att
   // läsa är rutan hopfälld.
   try { $("outlook").open = localStorage.getItem("snowOutlookOpen") === "1"; } catch { /* hopfälld */ }

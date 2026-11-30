@@ -3,14 +3,16 @@
    finns täckning ute vid spåret. Väderdata cachas inte här — den hanteras av
    appens egen kopia i localStorage. */
 
-const VERSION = "snoprognos-v28";
+const VERSION = "snoprognos-v29";
 // barmark.json är med: efter varje ny version töms cachen, och utan filen
 // här stod Snödjup tom ute vid spåret tills någon öppnat fliken med nät.
+// normal.json av samma skäl: utan den saknas "ett vanligt år" utan nät.
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
   "./barmark.json",
+  "./normal.json",
   "./icon-192.png",
   "./icon-512.png",
   "./apple-touch-icon.png"

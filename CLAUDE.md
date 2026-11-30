@@ -138,7 +138,7 @@ allt som ändrar spår, kanoner eller `S` ska anropa `invalidateWindProfile`.
 
 ## Långtidsprognosen
 
-Byggd 30 november 2026 (version 25–28) efter ett förslag utifrån. Bedömningen,
+Byggd 30 november 2026 (version 25–29) efter ett förslag utifrån. Bedömningen,
 med vad som provades mot Open-Meteo och varför delar av förslaget släpptes,
 ligger i `matdata/bedomning-langtidsprognos.md` (bara på Kristians dator).
 Syftet: när det är lite kyla i närtid vill snögruppen se längre fram för att
@@ -184,8 +184,29 @@ planera hur offensiva de ska vara med pistning och vattenpåfyllnad.
   betyder köra att köra kanonerna; "18 av 51 körningar" lästes som
   snöproduktion. Det heter "varianter av prognosen". `unit.mjs` fäller den som
   skriver "körning" i Kyla framåt.
-- **Källan ska stå i appen**: Open-Meteo (CC BY 4.0) och ECMWF för
-  ensemblen, i infotexten "Var siffrorna kommer ifrån". Licensen kräver det.
+- **Ett vanligt år** (version 29) är antalet kalla timmar samma dagar under
+  30 vintrar, 1996/97–2025/26, ur ERA5. Det står på varje kort och vid
+  veckorna. `normal.json` räknas fram av `node normal.mjs` och
+  hämtas inte från telefonen: en gång om året, i maj, flyttas `FIRST`/`LAST`
+  en vinter fram. Filen har per vinter och UTC-dygn timmarna under nio fasta
+  nivåer av **rå** våttemperatur (−5 till −1). `normalStats` läser av mellan
+  nivåerna vid `th.base − S.wbOffset`. Den flyttar alltså gränsen i stället för
+  att kalibrera värdena, och normalen följer startgräns, vatten och
+  kalibrering som korten. Bara inom `NORMAL_KM` (25 km) från anläggningen och
+  15 oktober–15 april. Annars visas ingen normal.
+- **ERA5, inte ERA5-Land.** Mot SMHI:s Hällum och Såtenäs vintrarna 2017–2024
+  gav ERA5 1,00 och 0,86 gånger stationernas kalla timmar. ERA5-Land gav 1,52
+  och 1,59, alldeles för kallt. ECMWF:s analyser gav 1,04–1,09 men finns bara
+  från 2017. `normal.mjs` har en egen kopia av våttemperaturformeln, och
+  `unit.mjs` jämför den med appens.
+- **Medianen och mellersta hälften, aldrig medelvärdet.** Kylan kommer i
+  perioder: en vecka i början av december har noll kalla timmar de flesta år
+  och över hundra några. Medelvärdet ser ut som en vanlig vecka men är det
+  inte. "Mer/mindre kyla än vanligt" kräver att prognosen ligger mer än två
+  timmar utanför mellersta hälften.
+- **Källan ska stå i appen**: Open-Meteo (CC BY 4.0), ECMWF för ensemblen och
+  Copernicus (ERA5) för normalen, i infotexten "Var siffrorna kommer ifrån".
+  Licenserna kräver det.
 
 ## Snödjup och barmark
 
@@ -394,8 +415,10 @@ felaktigt.
 
 `node unit.mjs` kontrollerar siffrorna: våttemperatur, startgränser, drift,
 körfönster, varvdetektering, täckning, brunnar, lagring, Kyla framåt
-(ensemblen, banden, veckorna) och service worker. Den påhittade hämtningen
-svarar med `weather()`, `ensembleData()` eller `weeklyData()` efter adressen.
+(ensemblen, banden, veckorna, ett vanligt år) och service worker. Den påhittade hämtningen
+svarar med `weather()`, `ensembleData()` eller `weeklyData()` efter adressen;
+`normalData()` gör en påhittad `normal.json` med 366 dygn, så att testerna
+går året runt.
 Ska också gå igenom före varje commit. Tester märkta KÄNT FEL visas som
 "todo" och fäller inte körningen — ta bort markeringen när felet är rättat.
 

@@ -822,6 +822,150 @@ describe("Kyla framåt (ensemblen)", () => {
     } finally { app.close(); }
   });
 
+  // Påhittad normal.json. `hours(i, level)` ger timmar per dygn för vinter i
+  // (0–29) och nivå (0–8). 366 dygn, så att testerna fungerar oavsett när på
+  // året de körs; den riktiga filen har bara 15 oktober–15 april.
+  const LEVELS = [-5, -4.5, -4, -3.5, -3, -2.5, -2, -1.5, -1];
+  function normalData(hours = i => i, days = 366) {
+    const winters = {};
+    for (let i = 0; i < 30; i++) {
+      const day = LEVELS.map((_, l) => "0123456789abcdefghijklmno"[Math.min(24, hours(i, l))]).join("");
+      winters[1996 + i] = day.repeat(days);
+    }
+    return { format: "snoprognos-normal-1", lat: 58.5045, lon: 13.0881, levels: LEVELS, winters };
+  }
+  const withNormal = (norm, wx = COLD_NIGHT, storage = {}) => {
+    const data = weather(wx), ens = ensembleData(wx);
+    return loadApp({ wx, storage, fetch: async url => {
+      const u = String(url);
+      return okResponse(u.includes("normal.json") ? norm : u.includes("ensemble-api") ? ens : u.includes("seasonal-api") ? weeklyData() : data);
+    } });
+  };
+  const normalReady = async app => {
+    await ensReady(app);
+    for (let i = 0; i < 100 && !app.run("normal"); i++) await new Promise(r => setTimeout(r, 5));
+  };
+
+  test("normal.mjs räknar våttemperaturen som appen", async () => {
+    const { wetBulb } = await import("./normal.mjs");
+    const app = await loadApp();
+    try {
+      for (const T of [-12, -5, -2, 0, 1.5, 4]) for (const rh of [30, 60, 85, 99]) for (const P of [990, 1013]) {
+        const a = app.run(`wetBulbPsychrometric(${T}, ${rh}, ${P})`);
+        assert.ok(Math.abs(a - wetBulb(T, rh, P)) < 1e-9, `${T} °C ${rh} % ${P} hPa`);
+      }
+    } finally { app.close(); }
+  });
+
+  test("normal.json har trettio hela vintrar", () => {
+    const n = JSON.parse(readFileSync(new URL("./normal.json", import.meta.url), "utf8"));
+    assert.equal(n.format, "snoprognos-normal-1");
+    assert.deepEqual(n.levels, LEVELS);
+    const ys = Object.keys(n.winters).map(Number);
+    assert.equal(ys.length, 30);
+    for (const y of ys) {
+      const s = n.winters[y], days = Math.round((Date.UTC(y + 1, 3, 16) - Date.UTC(y, 9, 15)) / 86400000);
+      assert.equal(s.length, days * LEVELS.length, String(y));
+      assert.match(s, /^[0-9a-o]+$/, String(y));
+      // Fler timmar under en varmare nivå än under en kallare, aldrig färre.
+      for (let d = 0; d < days; d++) {
+        const v = [...s.slice(d * 9, d * 9 + 9)].map(c => parseInt(c, 25));
+        assert.ok(v.every((x, i) => i === 0 || x >= v[i - 1]), `${y} dygn ${d}`);
+      }
+    }
+  });
+
+  test("ett vanligt år står på korten och jämförs med prognosen", async () => {
+    // Vinter i har i kalla timmar varje dygn: sju dygn ger 0, 7 … 203 h,
+    // medianen 105, mellersta hälften 49–154.
+    const app = await withNormal(normalData());
+    try {
+      await normalReady(app);
+      const c = cards(app);
+      assert.match(c[1], /Ett vanligt år: 105 h — hälften av vintrarna 49–154 h\. Nu: mer kyla än vanligt/);
+      assert.match(c[0], /Ett vanligt år: 45 h/);
+      assert.match(app.$("outlookNote").textContent, /30 vintrar \(1996\/97–2025\/26\) ur ERA5/);
+      assert.doesNotMatch(app.$("outlook").textContent, /körning/i);
+    } finally { app.close(); }
+    const mild = await withNormal(normalData(), () => ({ temp: 4, rh: 80, wind: 2, dir: 270 }));
+    try {
+      await normalReady(mild);
+      assert.match(cards(mild)[1], /Nu: mindre kyla än vanligt/);
+    } finally { mild.close(); }
+    // Nästan alla år noll: tre timmar till är inte "mer kyla än vanligt".
+    const app2 = await withNormal(normalData(i => (i > 25 ? 3 : 0)));
+    try {
+      await normalReady(app2);
+      assert.equal(app2.run("normalWord(2, normalStats(Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 8), thresholds()))"), "ungefär som vanligt");
+    } finally { app2.close(); }
+  });
+
+  test("normalen följer startgränsen och kalibreringen", async () => {
+    // Timmarna växer med nivån: nivå l ger l timmar per dygn.
+    const app = await withNormal(normalData((i, l) => l));
+    try {
+      await normalReady(app);
+      const st = "normalStats(Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 8), thresholds())";
+      // Startgränsen −2,5 − 0,15 för vattnet = −2,65: sju tiondelar från −3 mot −2,5.
+      assert.ok(Math.abs(app.run(`${st}.median`) - 7 * 4.7) < 1e-9);
+      app.run("S.wbOffset = 1");
+      assert.ok(Math.abs(app.run(`${st}.median`) - 7 * 2.7) < 1e-9, "wbOffset gick förbi normalen");
+      app.run("S.wbOffset = 0; S.waterTemp = 0.5");
+      assert.ok(Math.abs(app.run(`${st}.median`) - 7 * 5) < 1e-9);
+      // Utanför nivåerna gissas ingenting.
+      app.run("S.wbOffset = 4");
+      assert.equal(app.run(st), null);
+    } finally { app.close(); }
+  });
+
+  test("den riktiga normalen gäller bara vintern", async () => {
+    const real = JSON.parse(readFileSync(new URL("./normal.json", import.meta.url), "utf8"));
+    const app = await withNormal(real);
+    try {
+      await normalReady(app);
+      const st = (a, b) => app.get(`normalStats(${a}, ${b}, thresholds())`);
+      const dec = st(Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 8));
+      assert.equal(dec.count, 30);
+      assert.ok(dec.p25 <= dec.median && dec.median <= dec.p75);
+      assert.equal(st(Date.UTC(2026, 6, 1), Date.UTC(2026, 6, 8)), null, "juli");
+      assert.equal(st(Date.UTC(2026, 3, 10), Date.UTC(2026, 3, 20)), null, "förbi 15 april");
+      // Skottdagen finns i en del vintrar men inte i andra; den får inte fälla perioden.
+      assert.equal(st(Date.UTC(2028, 1, 27), Date.UTC(2028, 2, 2)).count, 30);
+    } finally { app.close(); }
+  });
+
+  test("långt från anläggningen visas ingen normal", async () => {
+    const app = await withNormal(normalData(), COLD_NIGHT, { snowLat: "59.6547", snowLon: "12.5903", snowName: "Arvika" });
+    try {
+      await normalReady(app);
+      assert.equal(app.run("normalNear(place)"), false);
+      assert.doesNotMatch(app.$("outlook").textContent, /vanligt år/);
+    } finally { app.close(); }
+  });
+
+  test("vid veckorna står vad en vanlig sådan vecka ger", async () => {
+    const app = await withNormal(normalData());
+    try {
+      await normalReady(app);
+      app.run(`weeks = { at: Date.now(), lat: place.lat, lon: place.lon,
+        t: [0, 1].map(i => Date.now() + (20 + 7 * i) * 86400000), a: [0.1, -1] }; renderOutlook();`);
+      const rows = [...app.$("outlookWeeks").querySelectorAll(".wk")];
+      assert.equal(rows.length, 2);
+      assert.match(rows[0].querySelector(".w").textContent, /^nära normalt\s*vanligt år: 105 kalla timmar$/);
+    } finally { app.close(); }
+  });
+
+  test("utan normal.json står korten som förut", async () => {
+    const app = await loadApp();
+    try {
+      await ensReady(app);
+      await app.settle();
+      assert.equal(app.run("normal"), null);
+      assert.equal(cards(app).length, 3);
+      assert.doesNotMatch(app.$("outlook").textContent, /vanligt år/);
+    } finally { app.close(); }
+  });
+
   test("service workern låter alla Open-Meteos adresser gå mot nätet", () => {
     const ctx = { self: { addEventListener() {} }, caches: {}, fetch() {} };
     vm.runInNewContext(SW + "\nthis.out = ['api', 'ensemble-api', 'seasonal-api'].map(h => hostIn(h + '.open-meteo.com', ALWAYS_NETWORK));", ctx);
