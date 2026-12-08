@@ -114,6 +114,8 @@ async function loadApp({ storage = {}, wx = COLD_NIGHT, fetch, url = "https://gk
         }
         destroy() { w.__charts = w.__charts.filter(c => c !== this); }
         resize() {} update() {}
+        draw() { this.draws = (this.draws || 0) + 1; }
+        static register(p) { (w.__plugins ||= []).push(p); }
         zoomScale(axis, r) { this.scales.x.min = r.min; this.scales.x.max = r.max; }
       };
       w.L = chain();
@@ -2424,6 +2426,178 @@ describe("Bibliotek och service worker", () => {
     try {
       takeOver();
       assert.equal(reloads(), 0);
+    } finally { app.close(); }
+  });
+});
+
+describe("Version 30: dela, uppdatering utan knapp och grafen i hörnet", () => {
+  const OFFLINE = async () => { throw new Error("offline"); };
+  const ONLINE = async url => okResponse(
+    String(url).includes("ensemble-api") ? ensembleData(COLD_NIGHT)
+      : String(url).includes("seasonal-api") ? weeklyData() : weather(COLD_NIGHT));
+  // jsdom påstår att sidan alltid är dold. Här styrs det med __hidden.
+  const visible = w => Object.defineProperty(w.document, "hidden", { configurable: true, get: () => !!w.__hidden });
+  const show = (app, hidden) => { app.win.__hidden = hidden; app.win.document.dispatchEvent(new app.win.Event("visibilitychange")); };
+
+  test("Dela öppnar telefonens delningsruta med appens adress, utan ? och #", async () => {
+    const app = await loadApp({ url: "https://gkrallo.github.io/snowgun-forecast/index.html?fbclid=abc#x",
+      setup: w => { w.navigator.share = async d => { w.__shared = d; }; } });
+    try {
+      app.$("btnShare").click();
+      await app.settle(5);
+      const d = app.get("__shared");
+      assert.equal(d.url, "https://gkrallo.github.io/snowgun-forecast/");
+      assert.equal(d.title, "Snöprognos");
+      assert.ok(!app.$("askModal").classList.contains("open"), "en ruta visades fast delningen gick bra");
+    } finally { app.close(); }
+  });
+
+  test("ångrar man sig i delningsrutan säger appen ingenting", async () => {
+    const app = await loadApp({ setup: w => {
+      w.navigator.share = async () => { const e = new Error("avbröt"); e.name = "AbortError"; throw e; };
+      Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async t => { w.__copied = t; } } });
+    } });
+    try {
+      app.$("btnShare").click();
+      await app.settle(5);
+      assert.ok(!app.$("askModal").classList.contains("open"));
+      assert.equal(app.run("window.__copied"), undefined, "länken kopierades fast man ångrade sig");
+    } finally { app.close(); }
+  });
+
+  test("utan delningsruta kopieras länken, och appen säger det", async () => {
+    const app = await loadApp({ setup: w => {
+      Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async t => { w.__copied = t; } } });
+    } });
+    try {
+      assert.equal(app.run("typeof navigator.share"), "undefined");
+      app.$("btnShare").click();
+      await app.settle(5);
+      assert.equal(app.run("__copied"), "https://gkrallo.github.io/snowgun-forecast/");
+      assert.match(await app.answer(), /kopierad/);
+    } finally { app.close(); }
+  });
+
+  test("går varken delning eller kopiering visas adressen att skriva av", async () => {
+    const app = await loadApp();
+    try {
+      app.$("btnShare").click();
+      await app.settle(5);
+      assert.match(app.$("askModal").textContent, /gkrallo\.github\.io\/snowgun-forecast\//);
+      await app.answer();
+    } finally { app.close(); }
+  });
+
+  test("Uppdatera-knappen är borta, och ingen text ber en trycka på den", () => {
+    assert.doesNotMatch(HTML, /btnRefresh/);
+    // Kommentarerna får nämna den gamla knappen; det som syns får det inte.
+    assert.doesNotMatch(HTML.replace(/\/\/.*$/gm, ""), /↻/);
+  });
+
+  test("utan nät har felraden Försök igen, och den hämtar prognosen", async () => {
+    const app = await loadApp({ fetch: OFFLINE });
+    try {
+      const b = app.$("err").querySelector("button.retry");
+      assert.ok(b, "ingen knapp i felraden");
+      assert.equal(app.run("fetchedAt"), null);
+      app.win.fetch = ONLINE;
+      b.click();
+      await app.settle();
+      assert.ok(app.run("fetchedAt") > 0, "prognosen hämtades inte");
+      assert.equal(app.$("err").textContent, "");
+      assert.notEqual(app.$("wbNow").textContent, "–");
+    } finally { app.close(); }
+  });
+
+  test("när nätet kommer tillbaka hämtas prognosen utan att någon trycker", async () => {
+    const app = await loadApp({ fetch: OFFLINE, setup: visible });
+    try {
+      assert.equal(app.run("fetchedAt"), null);
+      app.win.fetch = ONLINE;
+      app.win.dispatchEvent(new app.win.Event("online"));
+      await app.settle();
+      assert.ok(app.run("fetchedAt") > 0, "inget nytt försök när nätet kom tillbaka");
+      assert.equal(app.$("err").textContent, "");
+    } finally { app.close(); }
+  });
+
+  test("öppnad utan nät första gången: appen försöker igen när den kommer fram", async () => {
+    const app = await loadApp({ fetch: OFFLINE, setup: visible });
+    try {
+      app.win.fetch = ONLINE;
+      show(app, true);
+      show(app, false);
+      await app.settle();
+      assert.ok(app.run("fetchedAt") > 0, "fetchedAt krävdes för ett nytt försök, som före version 30");
+    } finally { app.close(); }
+  });
+
+  test("färsk prognos hämtas inte om när appen kommer fram, men en tio minuter gammal gör det", async () => {
+    const app = await loadApp({ setup: visible });
+    try {
+      let calls = 0;
+      app.win.fetch = async url => { calls++; return ONLINE(url); };
+      show(app, true); show(app, false);
+      await app.settle(5);
+      assert.equal(calls, 0, "hämtade fast prognosen var ny");
+      app.run("fetchedAt = Date.now() - 11 * 60000");
+      show(app, true); show(app, false);
+      await app.settle();
+      assert.ok(calls >= 1, "hämtade inte fast prognosen var elva minuter gammal");
+      assert.ok(Date.now() - app.run("fetchedAt") < 60000);
+      // Dold sida hämtar ingenting, hur gammal prognosen än är.
+      calls = 0;
+      app.run("fetchedAt = Date.now() - 3600000");
+      show(app, true);
+      app.win.dispatchEvent(new app.win.Event("online"));
+      await app.settle(5);
+      assert.equal(calls, 0);
+    } finally { app.close(); }
+  });
+
+  test("Kyla framåt ligger sist på sidan, efter alla flikars innehåll", async () => {
+    const app = await loadApp();
+    try {
+      const o = app.$("outlook");
+      assert.equal(o.closest(".panel"), null);
+      const FOLLOWING = app.win.Node.DOCUMENT_POSITION_FOLLOWING;
+      for (const p of app.win.document.querySelectorAll(".panel, .tabs, #windows")) {
+        assert.ok(p.compareDocumentPosition(o) & FOLLOWING, `Kyla framåt står före ${p.id || p.className}`);
+      }
+      assert.equal(o.hidden, false, "rutan försvann när den flyttades");
+    } finally { app.close(); }
+  });
+
+  test("grafens skala rättas före ritningen när telefonen återställt ritytan", async () => {
+    const app = await loadApp();
+    try {
+      assert.ok(app.run("__plugins.some(p => p.id === 'fitGuard')"), "skyddet är inte anmält till Chart.js");
+      // Skalan tillbaka på 1 fast skärmen har 3: grafen hamnade i ett hörn.
+      assert.deepEqual(app.get(`(() => { let set = null;
+        fitGuardPlugin.beforeDraw({ currentDevicePixelRatio: 3,
+          ctx: { getTransform: () => ({ a: 1 }), setTransform: (...a) => { set = a; } } });
+        return set; })()`), [3, 0, 0, 3, 0, 0]);
+      // Rätt skala rörs inte.
+      assert.equal(app.get(`(() => { let set = null;
+        fitGuardPlugin.beforeDraw({ currentDevicePixelRatio: 3,
+          ctx: { getTransform: () => ({ a: 3 }), setTransform: (...a) => { set = a; } } });
+        return set; })()`), null);
+      // En graf som inte hunnit få sin storlek ska inte välta ritningen.
+      app.run("fitGuardPlugin.beforeDraw({ ctx: {} }); fitGuardPlugin.beforeDraw({ currentDevicePixelRatio: 2, ctx: {} })");
+    } finally { app.close(); }
+  });
+
+  test("graferna ritas om när appen kommer fram och när ritytan är tillbaka", async () => {
+    const app = await loadApp({ setup: visible });
+    try {
+      const draws = () => app.get("[mainChart.draws || 0, windChart.draws || 0]");
+      show(app, true);
+      assert.deepEqual(draws(), [0, 0], "ritade medan appen var dold");
+      show(app, false);
+      assert.deepEqual(draws(), [1, 1]);
+      // Händelsen bubblar inte, så den måste fångas på vägen ner.
+      app.$("mainChart").dispatchEvent(new app.win.Event("contextrestored"));
+      assert.deepEqual(draws(), [2, 2]);
     } finally { app.close(); }
   });
 });

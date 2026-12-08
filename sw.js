@@ -3,7 +3,7 @@
    finns täckning ute vid spåret. Väderdata cachas inte här — den hanteras av
    appens egen kopia i localStorage. */
 
-const VERSION = "snoprognos-v29";
+const VERSION = "snoprognos-v30";
 // barmark.json är med: efter varje ny version töms cachen, och utan filen
 // här stod Snödjup tom ute vid spåret tills någon öppnat fliken med nät.
 // normal.json av samma skäl: utan den saknas "ett vanligt år" utan nät.

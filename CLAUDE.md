@@ -151,7 +151,8 @@ planera hur offensiva de ska vara med pistning och vattenpåfyllnad.
 - **Grafens linje är `best_match`.** För Norden är det MET Nordic (1 km) i 2,5
   dygn och sedan exakt ECMWF:s huvudprognos (9 km). Skarven görs hos
   Open-Meteo; bygg ingen egen skarv mellan två källor.
-- **Kyla framåt** (`renderOutlook`, hopfälld under körfönstren): närmaste 3
+- **Kyla framåt** (`renderOutlook`, hopfälld, sist på sidan sedan version 30 —
+  under körfönstren sköt den ner grafen för den som hade den öppen): närmaste 3
   dygnen ur appens prognos, dygn 4–10 och 11–15 ur ECMWF:s ensemble
   (`ecmwf_ifs025`, 51 varianter, 15 dygn). ICON:s ensemble räcker bara 7,5
   dygn. Kortet visar median, P10–P90 och andelen varianter med minst 12 kalla
@@ -387,6 +388,23 @@ Firestore-dokument. Läs dem som bakgrund, inte som beslut.
   löpte vidare mot de gamla lägena. Från version 25, när prognosen blev 16
   dygn, stod kurvor, gränslinjer och den grå ytan fel på telefonen tills
   någon drog i grafen. Huvudgrafen har `animation: false` sedan version 27.
+- **Grafen i ett hörn.** När appen legat i bakgrunden kastar telefonen
+  ritytans innehåll och återställer den tom, med skalan tillbaka på 1. Chart.js
+  sätter skalan (skärmens pixeltäthet) bara när grafen byter storlek, så nästa
+  omritning hamnade i en halv eller en tredjedels storlek uppe till vänster och
+  stod kvar så tills prognosen hämtades om. `fitGuardPlugin` rättar skalan före
+  varje ritning, och `redrawCharts` ritar om när appen kommer fram och vid
+  `contextrestored`. Felet framkallas i en webbläsare med
+  `mainChart.ctx.reset(); mainChart.update('none')`. Rättat i version 30 utan
+  att ha setts på telefonen först — stäm av mot Kristians bild om det kommer
+  tillbaka.
+- **Ingen uppdateringsknapp.** ↻ överst byttes mot Dela i version 30.
+  Prognosen hämtas vid start, var femtonde minut medan appen syns, när den
+  kommer fram med en prognos äldre än tio minuter (`refreshIfStale`,
+  `STALE_AFTER`) och när nätet kommer tillbaka (`online`). Efter ett
+  misslyckat försök (`fetchFailed`) väntar den inte på åldern, och felraden
+  har Försök igen. Ingen text får be användaren trycka på en knapp som inte
+  finns; `unit.mjs` fäller ↻ utanför kommentarer.
 - **Aggregat ändrar mer än kartan.** Placeras, flyttas eller tas en kanon
   bort ska `gunsChanged` anropas, så att körfönster och grafer följer med.
 - **En sparad brunnslista tar över för gott.** Är brunnarna desamma som

@@ -17,7 +17,7 @@ våttemperatur, vind och sidodrift håller sig inom gränserna. Gula fönster ä
 marginella, gröna är trygga.
 
 **Längre fram — hur offensiva ska vi vara?**
-Rutan *Kyla framåt* under körfönstren räknar kalla timmar (våttemperatur under
+Rutan *Kyla framåt* längst ner på sidan räknar kalla timmar (våttemperatur under
 startgränsen, vinden oräknad) i tre perioder: närmaste tre dygnen ur appens
 prognos, dygn 4–10 och 11–15 ur ECMWF:s 51 varianter av prognosen. Varje kort
 visar det mest troliga antalet timmar, spannet för åtta av tio varianter och

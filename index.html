@@ -151,6 +151,8 @@ button{font-family:inherit}
 .chartread .hint{color:var(--ink-faint)}
 .err{color:var(--stop); font-size:.85rem; text-align:center; margin:6px 0}
 .err:empty{display:none}
+.err .retry{flex:0 0 auto; margin-left:6px; background:var(--surface-2); border:1px solid var(--line); color:var(--ink);
+  padding:5px 11px; border-radius:8px; font:inherit; font-size:.8rem; font-weight:600; cursor:pointer}
 /* Engångsinställningen av brunnar ligger hopfälld: knapparna är till för den
    som lägger in en ny anläggning, inte för den som kör i natt. */
 .wellsetup{margin-top:9px}
@@ -309,7 +311,10 @@ button{font-family:inherit}
 <div class="topbar">
   <h1>❄️ Snöprognos</h1>
   <button class="iconbtn" id="btnInstall" title="Installera som app">⤓</button>
-  <button class="iconbtn" id="btnRefresh" title="Hämta ny prognos">↻</button>
+  <!-- Dela står där Uppdatera stod till version 29. Prognosen hämtas av sig
+       själv (se refreshIfStale), så knappen behövdes bara när nätet saknats,
+       och då finns Försök igen i felraden. -->
+  <button class="iconbtn" id="btnShare" title="Dela appen" aria-label="Dela appen"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg></button>
   <button class="iconbtn" id="btnInfo" title="Så fungerar snötillverkning">ℹ️</button>
   <button class="iconbtn" id="btnMap" title="Byt plats">📍</button>
   <button class="iconbtn primary" id="btnSettings" title="Inställningar">⚙️</button>
@@ -339,14 +344,6 @@ button{font-family:inherit}
 </section>
 
 <div class="windows" id="windows"></div>
-<!-- Kyla framåt: hopfälld, så att första sidan ser ut som förut. Raden i
-     summary ger siffrorna utan att man behöver öppna. -->
-<details class="outlook" id="outlook" hidden>
-  <summary id="outlookSum">Kyla framåt</summary>
-  <div class="outlook-cards" id="outlookCards"></div>
-  <div class="weeks" id="outlookWeeks"></div>
-  <p class="hint" id="outlookNote"></p>
-</details>
 <!-- Felraden ligger ovanför flikarna. Inne i Graf syntes den inte för den som
      stod på en annan flik när hämtningen misslyckades. -->
 <div class="err" id="err" role="status"></div>
@@ -521,6 +518,16 @@ button{font-family:inherit}
     </div>
   </div>
 </div>
+
+<!-- Kyla framåt: hopfälld, och sist på sidan sedan version 30. Den stod
+     under körfönstren, men är mycket text och sköt ner grafen för den som
+     hade den öppen. Raden i summary ger siffrorna utan att man behöver öppna. -->
+<details class="outlook" id="outlook" hidden>
+  <summary id="outlookSum">Kyla framåt</summary>
+  <div class="outlook-cards" id="outlookCards"></div>
+  <div class="weeks" id="outlookWeeks"></div>
+  <p class="hint" id="outlookNote"></p>
+</details>
 
 <div class="overlay" id="settingsModal">
   <div class="sheet">
@@ -752,7 +759,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -1091,11 +1098,14 @@ function mergeSeries() {
 // får röra tillståndet. Svaret läses färdigt innan något skrivs, så att en
 // hämtning som hunnit bli gammal inte lämnar halva sitt svar efter sig.
 let fetchToken = 0;
+// Förra försöket misslyckades: försök igen så fort appen syns eller nätet är tillbaka.
+let fetchFailed = false;
 
 async function fetchData() {
   const token = ++fetchToken;
   setLoading(true);
   setError("");
+  fetchFailed = false;
   try {
     const [rH, rF] = await Promise.all([
       fetch(buildUrl("hourly")),
@@ -1127,10 +1137,11 @@ async function fetchData() {
   } catch (e) {
     if (token !== fetchToken) return;
     console.error(e);
+    fetchFailed = true;
     if (restoreSnapshot()) {
       setError("Ingen kontakt med vädertjänsten. Visar senast hämtade prognos.");
     } else {
-      setError("Ingen kontakt med vädertjänsten. Kontrollera nätet och tryck ↻.");
+      setError("Ingen kontakt med vädertjänsten. Kontrollera nätet.");
       // Utan detta stod "Hämtar väderdata för platsen" kvar för alltid.
       renderHero();
     }
@@ -2839,7 +2850,7 @@ function renderPlan() {
   } else {
     $("planSummary").innerHTML =
       `Ingen väderprognos hämtad än, så kartan visar spåret, brunnarna och aggregaten men inte vinden. ` +
-      `Tryck ↻ när du har nät. ` + gunsTxt;
+      `Den hämtas av sig själv när du har nät. ` + gunsTxt;
   }
 
   // Kartan svarar på var snön hamnar. Om det inte går att göra snö alls just
@@ -2914,7 +2925,18 @@ async function handleGpxFile(file) {
 
 const $ = id => document.getElementById(id);
 function setLoading(on) { $("loading").style.display = on ? "flex" : "none"; }
-function setError(msg) { $("err").textContent = msg; }
+// Felraden har en egen knapp sedan version 30, när Uppdatera överst gav plats
+// åt Dela. Appen försöker också själv när nätet kommer tillbaka
+// (refreshIfStale), men den som står och väntar ska kunna trycka.
+function setError(msg) {
+  const el = $("err");
+  el.textContent = msg;
+  if (!msg) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "retry"; b.textContent = "Försök igen";
+  b.onclick = fetchData;
+  el.append(" ", b);
+}
 
 function currentPoint() {
   const now = Date.now();
@@ -2959,7 +2981,7 @@ function renderHero() {
     hero.style.setProperty("--edge", "var(--line)");
     $("verdictWord").textContent = series.length ? "Ingen data" : "Ingen prognos";
     $("verdictWhy").textContent = series.length ? "Prognosen täcker inte den här tidpunkten."
-      : "Ingen prognos för platsen än. Tryck ↻ när du har nät.";
+      : "Ingen prognos för platsen än. Den hämtas av sig själv när du har nät.";
     // Siffrorna får inte stå kvar från förra platsen eller förra hämtningen.
     for (const id of ["wbNow", "roAir", "roRh", "roWind", "roCross"]) $(id).textContent = "–";
     return;
@@ -3296,6 +3318,32 @@ const bandPlugin = {
     c.restore();
   }
 };
+
+// Grafen krympte ibland till ett hörn av rutan när appen legat i bakgrunden.
+// Telefonen kastar ritytans innehåll för att spara minne och återställer den
+// tom, med skalan tillbaka på 1. Chart.js sätter skalan (skärmens pixeltäthet,
+// 2–3 på en telefon) bara när grafen byter storlek, så nästa omritning — ett
+// tryck i grafen, eller variantbanden som kom in — hamnade i en halv eller en
+// tredjedels storlek uppe till vänster och stod kvar så tills prognosen
+// hämtades på nytt. Skalan kontrolleras därför före varje ritning.
+const fitGuardPlugin = {
+  id: "fitGuard",
+  beforeDraw(chart) {
+    const r = chart.currentDevicePixelRatio, c = chart.ctx;
+    if (!r || !c || !c.getTransform) return;
+    if (Math.abs(c.getTransform().a - r) > 0.001) c.setTransform(r, 0, 0, r, 0, 0);
+  }
+};
+if (window.Chart && Chart.register) Chart.register(fitGuardPlugin);
+
+// En återställd rityta är tom tills något ritar. Rita om när appen kommer
+// fram och när webbläsaren säger att ytan är tillbaka. Händelsen bubblar
+// inte, därav true (lyssna på vägen ner).
+function redrawCharts() {
+  for (const c of [mainChart, windChart]) if (c && c.draw) c.draw();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) redrawCharts(); });
+document.addEventListener("contextrestored", redrawCharts, true);
 
 // Ensemblen kom efter att grafen ritats: lägg in bandet utan att flytta vyn.
 function refreshBand() {
@@ -3857,7 +3905,7 @@ const INFO = {
     <h3>Var siffrorna kommer ifrån</h3>
     <p>Väderdata hämtas från Open-Meteo, som väljer den bäst lämpade modellen för platsen. För Skandinavien betyder det MET Nordic (1 km) de första två och ett halvt dygnen och sedan de globala modellerna från ECMWF, DWD och NOAA. Appen hämtar två serier: kvartsvärden för de närmaste tre dygnen och timvis så långt prognosen räcker, i regel femton dygn. De slås ihop så att kalkylen har finupplösning så långt den räcker. I Norden räknar modellerna inte i kvartar; där delar Open-Meteo upp timvärdena.</p>
     <p>Beskedet och körfönstren räknar bara ${WINDOW_DAYS} dygn fram. Därefter visar grafen kurvan streckad på grå botten. Den är en enda prognos och kan ändras mycket från en dag till nästa. Använd den för att se om kylan är på väg, inte för att planera ett pass.</p>
-    <p><b>Kyla framåt</b> under körfönstren räknar kalla timmar, alltså timmar med våttemperatur under fläktens startgräns, i tre perioder. De närmaste tre dygnen kommer ur appens egen prognos. För dygn 4–10 och 11–15 räknar ECMWF sin prognos 51 gånger, varje gång med lite olika utgångsläge — vädret i dag är aldrig exakt känt. Det ger 51 varianter av prognosen (meteorologerna kallar det en ensemble). Hamnar varianterna nära varandra är prognosen säker; sprider de sig är den det inte. Kortet visar mitten (≈), det spann som åtta av tio varianter hamnar inom ("fullt möjligt") och chansen till minst tolv kalla timmar i sträck, alltså hur stor andel av varianterna som har det. Grön kant: chansen är minst 60 %. Gul: minst 20 %. Chansen är ett riktmärke, inte en exakt sannolikhet. Vinden räknas inte där — en kall natt med storm syns som kall. Varianterna är grövre än prognosen i grafen (ungefär 25 km mot 1 km de första dygnen) och räknas bara var tredje till sjätte timme, så korta köldknäppar nattetid kan komma med något för få timmar.</p>
+    <p><b>Kyla framåt</b> längst ner på sidan räknar kalla timmar, alltså timmar med våttemperatur under fläktens startgräns, i tre perioder. De närmaste tre dygnen kommer ur appens egen prognos. För dygn 4–10 och 11–15 räknar ECMWF sin prognos 51 gånger, varje gång med lite olika utgångsläge — vädret i dag är aldrig exakt känt. Det ger 51 varianter av prognosen (meteorologerna kallar det en ensemble). Hamnar varianterna nära varandra är prognosen säker; sprider de sig är den det inte. Kortet visar mitten (≈), det spann som åtta av tio varianter hamnar inom ("fullt möjligt") och chansen till minst tolv kalla timmar i sträck, alltså hur stor andel av varianterna som har det. Grön kant: chansen är minst 60 %. Gul: minst 20 %. Chansen är ett riktmärke, inte en exakt sannolikhet. Vinden räknas inte där — en kall natt med storm syns som kall. Varianterna är grövre än prognosen i grafen (ungefär 25 km mot 1 km de första dygnen) och räknas bara var tredje till sjätte timme, så korta köldknäppar nattetid kan komma med något för få timmar.</p>
     <p>Samma varianter syns i grafen som <b>två blå band</b> från tre dygn fram. Det mörkare rymmer hälften av varianterna, det ljusare åtta av tio. Ett smalt band betyder att ECMWF är ganska säker; ett brett att allt kan hända. Trycker man i grafen står spannen under avläsningen.</p>
     <p><b>Varför ligger linjen utanför bandet?</b> Efter de första två och ett halvt dygnen är linjen ECMWF:s huvudprognos — samma institut som varianterna, men en enda beräkning. Den är en möjlig utveckling bland många, inte facit. Eftersom det mörka bandet bara rymmer mittenhälften av varianterna ligger halva varianterna själva utanför det, och linjen borde hamna utanför ungefär varannan gång. Den gör det ofta ännu oftare, av två skäl: huvudprognosen räknas finare (9 km och varje timme) än varianterna (25 km, var tredje till sjätte timme), så korta värmetoppar och köldknäppar slätas ut i bandet; och varianterna är kända för att vara något för eniga om temperaturen nära marken. När linjen ligger långt utanför bandet är det ett tecken på att just den prognosen är osäker där — lita då mer på banden och på korten under Kyla framåt.</p>
     <p>Under korten står <b>veckorna därefter</b>, ur ECMWF:s månadsprognos. Den säger bara om veckan ser ut att bli kallare, varmare eller nära det normala för årstiden, med en halv grad som gräns. Så långt fram är prognosen svag, och värdena är inte justerade för platsen — se det som en riktning för planeringen, inte ett löfte. Går månadsprognosen inte att hämta visas inga veckor.</p>
@@ -4131,7 +4179,24 @@ function selectedFavorite() {
    11. HÄNDELSER
    ========================================================================== */
 
-$("btnRefresh").onclick = fetchData;
+// Telefonens egen delningsruta (Messenger, sms, mejl …). Där den saknas, som
+// i de flesta webbläsare på dator, kopieras länken i stället. Adressen delas
+// utan ? och #, så att inget från den egna telefonen följer med.
+$("btnShare").onclick = async () => {
+  const url = location.origin + location.pathname.replace(/index\.html$/, "");
+  const data = { title: "Snöprognos", text: "Snöprognos — när går det att göra snö?", url };
+  if (navigator.share) {
+    try { await navigator.share(data); return; }
+    // Ångrade man sig i rutan är det inget fel och inget att säga.
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    tell("Länken är kopierad", "Klistra in den i ett meddelande: " + url);
+  } catch {
+    tell("Dela appen", "Skicka den här adressen: " + url);
+  }
+};
 $("btnSettings").onclick = () => { fillSettingsForm(); renderModelDelta(); openModal("settingsModal"); };
 $("btnCloseSettings").onclick = () => closeModal("settingsModal");
 $("btnCalibrate").onclick = () => {
@@ -4289,10 +4354,19 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") document.querySelectorAll(".overlay.open").forEach(o => o.classList.remove("open"));
 });
 
-// Under ett nattpass står telefonen och skärmsläcker. Uppdatera när den väcks.
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && fetchedAt && Date.now() - fetchedAt > 20 * 60000) fetchData();
-});
+// Prognosen hämtas utan knapp: vid start, var femtonde minut medan appen
+// syns (init), när appen kommer fram igen och när nätet kommer tillbaka.
+// Under ett nattpass står telefonen och skärmsläcker, och då går ingen timer.
+// Misslyckades förra försöket väntar den inte på åldern. Förut krävdes att
+// något hade hämtats (fetchedAt), så den som öppnade appen utan nät första
+// gången fick aldrig ett nytt försök utan att trycka ↻.
+const STALE_AFTER = 10 * 60000;
+function refreshIfStale() {
+  if (document.hidden) return;
+  if (fetchFailed || !fetchedAt || Date.now() - fetchedAt > STALE_AFTER) fetchData();
+}
+document.addEventListener("visibilitychange", refreshIfStale);
+window.addEventListener("online", refreshIfStale);
 
 /* --- planeringskartan --- */
 
