@@ -212,8 +212,17 @@ planera hur offensiva de ska vara med pistning och vattenpåfyllnad.
 ## Snödjup och barmark
 
 Snödjup = snöyta − barmark, ruta för ruta. Fliken **Snödjup** har än så länge
-bara barmarken. Snömätning i realtid ska byggas i Snökoll, för inloggade
-(beslutat 28 november). Fältinstruktionen ligger i `docs/barmarksmatning.md`.
+bara barmarken. Snömätningen görs i Snökoll, för inloggade (beslutat 28
+november, i drift sedan 2 december): pucken sitter på pistmaskinen. Snökoll
+har en egen kopia av barmarken (`app/barmark.json` där, sedan 29 november).
+Mäts barmarken om här måste kopian där bytas, annars räknar de mot olika mark.
+Fältinstruktionen ligger i `docs/barmarksmatning.md`.
+
+Pistmaskinen (Kristian mätte 12 december): fräsen är 313 cm, banden 95 cm
+vardera och 280 cm över ytterkanterna, och pucken sitter ungefär mitt över
+höger band. Efterberäknade maskinpass ligger i `matdata/` (`ppk-2026-12-09-spar`,
+`pos-2026-12-06`, `pos-2026-12-02`). Analysen av vändningarna, som Snökolls
+förarvy bygger på, ligger i `matdata/vandningar-2026-12-12/`.
 
 De första idéerna — `koncept_och_ux_f_r_sn_djupsm_tning.md` och en
 TypeScript-modul — ligger i `matdata/ideer/`, utanför git. De låg publikt i
