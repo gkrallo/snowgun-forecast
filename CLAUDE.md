@@ -75,6 +75,13 @@ decimetern, 7 har fix framåt och float runt samma punkt. 3, 5, 6, 8, 10, 11
 och 12 har fix bara åt ena hållet och kan ligga upp till ungefär en meter
 fel. Brunnslocken står 0,2–1,1 m över gatan bredvid.
 
+Locken mättes om 20 december (`matdata/ppk-2026-12-20-brunnar`) och låg
+kvar inom ±3 cm. Brunn 17, som saknas bland Snökolls lockhöjder, fick
+113,90–113,92 m mot 113,93 15 november: använd 113,92 ± 0,02. Brunn 4 gav
+ingen fix den dagen, fast den hade fix åt båda hållen 15 november, och
+onocoy visade 13–15 cm mer än de andra locken. Mät om den innan locket
+misstänks ha tjälat sig.
+
 Nya koordinater når bara den som inte har en sparad brunnslista — övriga
 trycker Återställ brunnarna. Rutnätets origo flyttar inte med brunn 7.
 
@@ -242,6 +249,24 @@ Firestore-dokument. Läs dem som bakgrund, inte som beslut.
   fascentrum några centimeter upp ingår och tar ut sig mot snöytan. Förut var
   brunn 7-locket nollpunkt (format `snoprognos-barmark-1`), men det står under
   tallar och gav ingen användbar fix i provpasset 10 november.
+- **LIDK:s antennmodell saknas, och det är meningen att den ska fortsätta
+  saknas.** `ppk-lidk.conf` har bara antennhöjden 7,1 cm (`ant2-antdelu`),
+  inte modellen för LIDK:s antenn (JNSCR_C146-22-1, fascentrum 8,9 cm på L1
+  och 11,9 på L2). Alla höjder blir därför ungefär 10 cm för låga — barmark,
+  snöyta och lock lika, så det tar ut sig i snödjupet. Provat 20 december:
+  med modellen blev alla lock 9,7 cm högre. Lägg inte in den mitt i en
+  säsong, då hamnar nya pass 10 cm över den gamla barmarken. Görs det mellan
+  två säsonger måste barmarken räknas om med samma inställning.
+- **onocoy visar 16–17 cm högre än LIDK-systemet.** Brunnsrundan 20
+  december: samma lock samma minut gav onocoy +16 till +19,5 cm (median
+  +17) mot efterberäkningen, i sidled lika inom 1–2 cm. Ungefär 10 cm är
+  antennmodellen ovan, resten ligger på onocoys sida och har ingen känd
+  orsak. Locken hade inte rört sig sedan 15 november (−3,5 till +1,6 cm).
+  Snökoll drar av det med "Rättning i höjd" 0,16 under Admin →
+  Pistmaskinen. Kvällspasset samma dag: live minus efterberäkningen −0,8 cm
+  i median med rättningen, +15,2 utan. Korrektionerna kom från station 0020
+  (GGA fält 14) hela kvällen. Byter onocoy station kan skillnaden ändras —
+  mät ett par lock före passet.
 - **GLONASS-heltalen är av** i `ppk-lidk.conf`. LIDK är en Septentrio, pucken
   en u-blox, och heltalen låstes fel för pucken på marken bredvid
   fyrhjulingen 11 november — antennhöjden blev 16 cm för låg och kontrollen
