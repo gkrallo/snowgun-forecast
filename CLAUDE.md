@@ -228,6 +228,10 @@ verktygen här (Läs in mätning, Uppdrag) men läggs in i Snökoll, annars räk
 snödjupet mot gammal mark utan att det syns. Flikarna Snödjup och Uppdrag tas
 bort härifrån när Snökoll har fått samma verktyg, inte före.
 
+Flikarna syns bara inom `BUILTIN_RANGE` från Sparbanksspåret sedan version 31
+(`showBareTabs`, anropas av `resolveTrack`). En klubb i Arvika såg förut
+Lidköpings mark och uppdrag. Bara platsen avgör, inte demoläget.
+
 Fältinstruktionen ligger i `docs/barmarksmatning.md`.
 
 Pistmaskinen (Kristian mätte 12 december): fräsen är 313 cm, banden 95 cm
@@ -402,6 +406,9 @@ fasta sökvägar hit, så flytta inte mapparna utan att gå igenom dem.
   Sparbanksspåret var man än är. Den är bara till för demoknappen. För att ta
   bort ett inläst spår används `clearUserTrack`, annars följer Sparbanksspåret
   med till Arvika.
+- **Första besöket.** `ensureDefaultFavorite` sparar förvalet redan vid
+  starten, så "ingen sparad plats" går bara att läsa före den. Raden om att
+  prognosen gäller Lidköping har därför en egen flagga (`snowFirstVisit`).
 - **Inbyggda frågerutor.** `alert`, `confirm` och `prompt` visas inte i
   förhandsvisningen i Claude-appen, i vissa installerade appar eller i
   Messengers webbläsare — de svarar nej eller tomt direkt och knappen ser död
@@ -507,6 +514,10 @@ minut.
 Annars kan de som installerat appen bli kvar på gammal kod. `unit.mjs` fäller
 den som bara höjer den ena. `APP_VERSION` står under Om appen, så att man kan
 se vilken version telefonen kör.
+
+**Andra klubbar** får använda och kopiera appen (`LICENSE`, MIT). Läggs något
+nytt till som är låst till Sparbanksspåret ska det in i tabellen under Väg B i
+`README.md`.
 
 **Biblioteken har kontrollsumma.** Chart.js, Leaflet och de andra hämtas från
 jsDelivr med låst version, hela sökvägen till filen och `integrity` i

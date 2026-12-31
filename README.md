@@ -44,7 +44,8 @@ Flikarna *Snödjup* och *Uppdrag* hör till snödjupsmätningen, som är under
 uppbyggnad. Marken mäts in innan snön kommer, med en GNSS-puck på en
 fyrhjuling och efterberäkning mot Lantmäteriets referensstation
 (`docs/barmarksmatning.md`). Snödjupet blir sedan snöytan minus marken. Än så
-länge finns bara barmarken; *Uppdrag* visar vad som återstår att köra.
+länge finns bara barmarken; *Uppdrag* visar vad som återstår att köra. Marken är
+Sparbanksspårets, så flikarna syns bara när platsen ligger inom 15 km därifrån.
 
 Läs in en GPX-fil från en runda i spåret så används spårets verkliga geometri i
 stället för en enda riktning. Kartan färgar varje sträcka efter om snön landar
@@ -52,6 +53,62 @@ innanför spårbredden, fläktar och lansar placeras ut med ett tryck, och varje
 aggregat får sitt eget riktningsråd utifrån hur spåret ligger just där.
 Tidsreglaget spolar fram i prognosen så det går att se vilka sträckor som blir
 omöjliga när vinden vrider under natten.
+
+## För en annan klubb
+
+Prognosen, grafen, körfönstren och *Kyla framåt* fungerar var som helst.
+Appen börjar vid Sparbanksspåret i Lidköping, så byt plats först. Därefter
+finns två vägar.
+
+**Väg A: använd appen som den är**
+
+Ingen installation och inget konto. Öppna
+[appen](https://gkrallo.github.io/snowgun-forecast/) och gör så här:
+
+1. **Plats.** Tryck på 📍, sök upp anläggningen, dra nålen rätt och spara med
+   ett namn.
+2. **Spår.** Åk en runda med klockan, exportera GPX och läs in filen under
+   *Vind & sikte*. Utan spår räknas tvärvinden mot en enda riktning, som ställs
+   in under ⚙️.
+3. **Brunnar.** Sätt ut dem på kartan, klistra in koordinater eller mät in dem
+   med telefonen. Hoppa över det om ni inte har fasta uttag.
+4. **Aggregat.** Under ⚙️: antal fläktar och lansar, fallhöjd, kastlängd,
+   slanglängd och spårets bredd. Förvalen är Lidköpings: sex fläktar, två
+   lansar, åtta meter slang och åtta meter gata.
+5. **Gränser.** Startgränser, vindgränser och vattentemperatur under ⚙️.
+6. **Kalibrering.** Har ni en egen våttemperaturgivare, jämför med den några
+   nätter. Se *Kalibrering* längre ner.
+
+Allt sparas i den telefon där det ställs in. Dela skickar bara länken till
+appen, inte inställningarna, så var och en behöver göra stegen själv.
+
+*Ett vanligt år* visas bara inom 25 km från Sparbanksspåret, eftersom
+vinterstatistiken är räknad för den platsen.
+
+**Väg B: en egen kopia**
+
+Då får alla i klubben er plats, ert spår och era förval direkt. Det kräver att
+någon är van vid GitHub och kan ändra i en textfil. Gör en egen kopia (*fork*)
+av repot, byt det som står i tabellen och slå på GitHub Pages för `main`.
+Rättningar som görs här följer inte med av sig själva.
+
+| Var | Vad som byts |
+| --- | --- |
+| `index.html`: `place` | Förvald plats: latitud, longitud och namn. |
+| `index.html`: `DEFAULTS` | Antal aggregat, höjder, slang, spårbredd och gränser. |
+| `index.html`: `BUILTIN_TRACK` | Ert spår: `key`, `name`, `length`, `centre` och `pts`. |
+| `index.html`: `BUILTIN_WELLS` | Era brunnar. Har ni inga: `[]`. |
+| `index.html`: `firstVisit` | Raden vid första besöket, som nämner Lidköping. |
+| `index.html`: övriga texter | Sök på "Sparbanksspår", "Lidköping" och "brunn 7". Infotexterna och några knappar nämner dem. |
+| `index.html`: `<title>`, `og:image`, `og:url` | Sidans namn och adresserna som visas när länken delas. |
+| `preview.png` | Länkbilden, 1200 × 630 punkter. |
+| `manifest.json` | Appens namn på hemskärmen. |
+| `normal.mjs`: `LAT`, `LON` | Er plats. Kör sedan `node normal.mjs`, som gör en ny `normal.json`. |
+| `barmark.json`, `BARE_ORIGIN` | Sparbanksspårets inmätta mark och rutnätets nollpunkt. Mäter ni inte marken: skriv `const show = false;` i `showBareTabs`, så visas flikarna *Snödjup* och *Uppdrag* aldrig. |
+| `unit.mjs` | Testerna kontrollerar Sparbanksspårets spår, brunnar och förval. De som gäller anläggningen behöver era värden. |
+
+Höj sedan `VERSION` i `sw.js` och `APP_VERSION` i `index.html` vid varje ändring
+ni lägger ut.
 
 ## Inställningar
 
@@ -294,6 +351,7 @@ gammal kod. `unit.mjs` fäller den som bara höjer den ena.
 | `icon-maskable-512.png` | Ikon med marginal för Androids runda masker. |
 | `apple-touch-icon.png` | Ikon för iOS hemskärm. |
 | `unit.mjs` | Tester av beräkningarna. Följer inte med till besökarna. |
+| `LICENSE` | Licensen, MIT. |
 
 Sökvägarna är relativa, så det fungerar både i repotets underkatalog på GitHub
 Pages och på en egen domän.
@@ -321,4 +379,19 @@ jsdom installeras en gång, utan att någon paketfil skapas:
 
 ## Licens
 
-Öppen källkod. Använd den fritt för er egen anläggning.
+Öppen källkod under [MIT-licensen](LICENSE), © 2026 Kristian Pettersson, en del
+av hobbyprojektet KPs Appar. Använd, ändra och dela den fritt, så länge
+upphovsraden och licenstexten följer med. Den lämnas utan garanti.
+
+Det gäller appens egen kod. Det som hämtas utifrån har egna villkor:
+
+- **Väderdata** från [Open-Meteo](https://open-meteo.com/en/terms): gratis för
+  icke-kommersiell användning, under 10 000 anrop om dygnet, och källan ska
+  anges (CC BY 4.0). En sida med annonser eller abonnemang räknas som
+  kommersiell.
+- **Ensemblen och månadsprognosen** bygger på data från ECMWF och **ett vanligt
+  år** (`normal.json`) på ERA5 från Copernicus. Källorna ska stå kvar i appen.
+- **Flygbilden** kommer från Esri och **vägkartan och platssökningen** från
+  [OpenStreetMap](https://operations.osmfoundation.org/policies/). Båda har egna
+  användarvillkor, och källan ska synas på kartan.
+- **Biblioteken** (Chart.js, Leaflet med flera) har sina egna licenser.
