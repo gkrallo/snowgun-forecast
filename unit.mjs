@@ -2601,3 +2601,110 @@ describe("Version 30: dela, uppdatering utan knapp och grafen i hörnet", () => 
     } finally { app.close(); }
   });
 });
+
+describe("Version 31: en annan klubb", () => {
+  const ARVIKA = { snowLat: "59.6547", snowLon: "12.5903", snowName: "Arvika" };
+  const PLACES = [
+    { id: "spb", name: "Sparbanksspåret", lat: 58.50452, lon: 13.08813 },
+    { id: "arv", name: "Arvika", lat: 59.6547, lon: 12.5903 }];
+  const goTo = async (app, id) => {
+    app.$("favSelect").value = id;
+    app.$("favSelect").dispatchEvent(new app.win.Event("change"));
+    await app.settle();
+  };
+  const tabs = app => [app.$("tabDepth").hidden, app.$("tabTasks").hidden];
+
+  test("Snödjup och Uppdrag syns vid Sparbanksspåret men inte i Arvika", async () => {
+    const near = await loadApp();
+    try { assert.deepEqual(tabs(near), [false, false]); } finally { near.close(); }
+    const far = await loadApp({ storage: ARVIKA });
+    try {
+      assert.deepEqual(tabs(far), [true, true]);
+      // Varken exemplet eller ett eget spår flyttar marken.
+      far.$("btnDemo").click();
+      assert.equal(far.run("track.source"), "builtin");
+      assert.deepEqual(tabs(far), [true, true]);
+    } finally { far.close(); }
+  });
+
+  test("ett eget spår nära Lidköping döljer inte flikarna", async () => {
+    const app = await loadApp();
+    try {
+      app.run(`saveTrack({ ...BUILTIN_TRACK, source: "import", name: "Egen runda" })`);
+      assert.deepEqual(tabs(app), [false, false]);
+    } finally { app.close(); }
+  });
+
+  test("flikarna har samma gräns som det inbyggda spåret", async () => {
+    const app = await loadApp();
+    try {
+      for (const [km, shown] of [[14.9, true], [15.1, false]]) {
+        app.run(`place = { lat: BUILTIN_TRACK.centre[0] + ${km} / 111.195, lon: BUILTIN_TRACK.centre[1], name: "x" }; resolveTrack()`);
+        assert.equal(app.run("!!track"), shown, `spåret ${km} km bort`);
+        assert.deepEqual(tabs(app), [!shown, !shown], `flikarna ${km} km bort`);
+      }
+    } finally { app.close(); }
+  });
+
+  test("byter man plats från Uppdrag visas Graf, och hemma finns flikarna igen", async () => {
+    const app = await loadApp({ storage: { snowFavorites: PLACES } });
+    try {
+      for (const [tab, panel] of [["tabTasks", "panelTasks"], ["tabDepth", "panelDepth"]]) {
+        app.$(tab).click();
+        await goTo(app, "arv");
+        assert.deepEqual(tabs(app), [true, true]);
+        assert.equal(app.$(panel).hidden, true, "Lidköpings mark stod kvar");
+        assert.equal(app.$("panelGraph").hidden, false);
+        assert.equal(app.$("tabGraph").getAttribute("aria-selected"), "true");
+        await goTo(app, "spb");
+        assert.deepEqual(tabs(app), [false, false]);
+      }
+      // Står man på en annan flik ska den vara kvar efter bytet.
+      app.$("tabHours").click();
+      await goTo(app, "arv");
+      assert.equal(app.$("panelHours").hidden, false);
+      assert.deepEqual(app.errors, []);
+    } finally { app.close(); }
+  });
+
+  test("första besöket säger att prognosen gäller Lidköping, också nästa gång", async () => {
+    const app = await loadApp();
+    let saved;
+    try {
+      assert.equal(app.$("firstVisit").hidden, false);
+      assert.match(app.$("firstVisit").textContent, /Sparbanksspåret i Lidköping/);
+      assert.equal(app.run("place.name"), "Sparbanksspåret", "förvalet ska inte ändras");
+      app.$("btnFirstPlace").click();
+      assert.ok(app.$("mapModal").classList.contains("open"), "Byt plats öppnar inte kartan");
+      assert.equal(app.$("firstVisit").hidden, false, "raden ska stå kvar tills en plats är vald");
+      saved = { ...app.win.localStorage };
+    } finally { app.close(); }
+    const again = await loadApp({ storage: saved });
+    try {
+      assert.equal(again.$("firstVisit").hidden, false, "borta fast ingen valt plats eller stängt den");
+      again.$("btnFirstClose").click();
+      assert.equal(again.$("firstVisit").hidden, true);
+      saved = { ...again.win.localStorage };
+    } finally { again.close(); }
+    const third = await loadApp({ storage: saved });
+    try { assert.equal(third.$("firstVisit").hidden, true, "kom tillbaka fast den var stängd"); } finally { third.close(); }
+  });
+
+  test("väljer man plats försvinner raden", async () => {
+    const app = await loadApp();
+    try {
+      app.run(`marker = { getLatLng: () => ({ lat: 59.6547, lng: 12.5903 }) }`);
+      app.$("btnSaveMap").click();
+      await app.answer({ value: "Arvika" });
+      assert.equal(app.run("place.name"), "Arvika");
+      assert.equal(app.$("firstVisit").hidden, true);
+      assert.equal(app.win.localStorage.getItem("snowFirstVisit"), null);
+      assert.deepEqual(tabs(app), [true, true]);
+    } finally { app.close(); }
+  });
+
+  test("den som redan har en sparad plats ser aldrig raden", async () => {
+    const app = await loadApp({ storage: { snowLat: "58.50452", snowLon: "13.08813", snowName: "Sparbanksspåret" } });
+    try { assert.equal(app.$("firstVisit").hidden, true); } finally { app.close(); }
+  });
+});

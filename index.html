@@ -78,6 +78,15 @@ button{font-family:inherit}
   border:1px solid var(--line); padding:8px; border-radius:10px; font-size:.9rem}
 .stamp{font-size:.75rem; color:var(--ink-faint); width:100%}
 
+/* Raden vid första besöket. */
+.firstvisit{display:flex; align-items:center; gap:8px; margin-bottom:10px; padding:6px 6px 6px 12px;
+  background:var(--surface); border:1px solid var(--line); border-radius:10px; font-size:.85rem; color:var(--ink-dim)}
+.firstvisit[hidden]{display:none}
+.firstvisit span{flex:1}
+.firstvisit button{flex:0 0 auto; background:transparent; border:none; color:var(--ice); font-size:.85rem;
+  font-weight:650; min-height:36px; padding:0 8px; cursor:pointer; white-space:nowrap}
+.firstvisit #btnFirstClose{color:var(--ink-faint); min-width:36px}
+
 /* status hero */
 .hero{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
   padding:14px; margin-bottom:10px; position:relative; overflow:hidden}
@@ -325,6 +334,14 @@ button{font-family:inherit}
   <button class="iconbtn" id="btnRenameFav" title="Byt namn">✏️</button>
   <button class="iconbtn" id="btnDelFav" title="Ta bort plats">🗑️</button>
   <span class="stamp" id="stamp">Hämtar prognos…</span>
+</div>
+
+<!-- Bara vid första besöket. Appen börjar i Lidköping, och en annan klubb
+     kunde läsa beskedet som sitt eget. -->
+<div class="firstvisit" id="firstVisit" hidden>
+  <span>Prognosen gäller Sparbanksspåret i Lidköping.</span>
+  <button id="btnFirstPlace">Byt plats</button>
+  <button id="btnFirstClose" title="Stäng" aria-label="Stäng">✕</button>
 </div>
 
 <section class="hero" id="hero">
@@ -759,7 +776,7 @@ button{font-family:inherit}
 // Höjs vid varje utgåva tillsammans med VERSION i sw.js — unit.mjs fäller
 // den som bara höjer den ena. Siffran står under Om appen, så att man kan se
 // vilken version telefonen faktiskt kör.
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 
 const DEFAULTS = {
   trailBearing: 90,   // spårets riktning i grader
@@ -1181,6 +1198,7 @@ function restoreSnapshot() {
 // den gamla platsens besked, körfönster och grafer kvar när hämtningen
 // misslyckades — med stämpeln "hämtad nyss" och de nya koordinaterna.
 function placeChanged() {
+  hideFirstVisit();
   persistPlace(); populateFavorites(); resolveTrack();
   if (planMap) planMap._fitted = false;
   const other = dataPlace && (Math.abs(dataPlace.lat - place.lat) > 0.01 || Math.abs(dataPlace.lon - place.lon) > 0.01);
@@ -1949,15 +1967,29 @@ function buildTrack(raw, { singleLap = true, tolerance = 2.5 } = {}) {
   return { pts, length: Math.round(len), centre, name: raw.name, source: "import", importedAt: Date.now() };
 }
 
+function nearBuiltin() {
+  return haversine([place.lat, place.lon], BUILTIN_TRACK.centre) < BUILTIN_RANGE;
+}
+
+// Snödjup och Uppdrag gäller bara marken vid Sparbanksspåret: barmark.json
+// och rutnätet ligger där. Förut såg en klubb i Arvika uppdrag och karta över
+// Lidköping. Bara platsen avgör — varken ett eget spår eller exemplet
+// ändrar var marken är inmätt. Stod man på en av flikarna visas Graf.
+function showBareTabs() {
+  const show = nearBuiltin();
+  if (!show && (!$("panelDepth").hidden || !$("panelTasks").hidden)) $("tabGraph").click();
+  $("tabDepth").hidden = $("tabTasks").hidden = !show;
+}
+
 /* Vilket spår som gäller: ett eget inläst går alltid först. Annars det
    inbyggda, men bara om platsen faktiskt ligger vid det — annars skulle någon
    i Arvika få Lidköpings spår ritat över sin egen väderprognos. */
 function resolveTrack() {
+  showBareTabs();
   if (userTrack) {
     track = userTrack;
   } else {
-    const near = haversine([place.lat, place.lon], BUILTIN_TRACK.centre) < BUILTIN_RANGE;
-    track = (near || showBuiltinAnyway) ? { ...BUILTIN_TRACK, source: "builtin" } : null;
+    track = (nearBuiltin() || showBuiltinAnyway) ? { ...BUILTIN_TRACK, source: "builtin" } : null;
   }
   buildSegments();
   loadGunsForTrack();
@@ -2880,9 +2912,8 @@ function renderPlan() {
       (changes.length ? ` <span style="color:var(--warn)">Brunnarna skiljer sig från anläggningens: ${changesTxt}.</span>` : "")
     : `Eget spår: <b>${esc(track.name || "inläst GPX")}</b>, ${fmt(track.length / 1000)} km, ${track.pts.length} punkter.`;
   $("btnWellReset").hidden = !changes.length;
-  const nearBuiltin = haversine([place.lat, place.lon], BUILTIN_TRACK.centre) < BUILTIN_RANGE;
   $("btnBuiltin").hidden = builtin;
-  $("btnBuiltin").textContent = nearBuiltin ? "Tillbaka till Sparbanksspåret" : "Ta bort inläst spår";
+  $("btnBuiltin").textContent = nearBuiltin() ? "Tillbaka till Sparbanksspåret" : "Ta bort inläst spår";
 }
 
 /* --- inläsning av GPX-fil --- */
@@ -3848,7 +3879,7 @@ const INFO = {
     <h3>Lägg in spåret från en GPX-fil</h3>
     <p>En enda spårriktning stämmer sällan. Sparbanksspåret svänger genom alla väderstreck: drygt hälften av rundan går ungefär i nord–sydlig led, resten korsar. Samma vind är därför ofarlig på en sträcka och omöjlig på nästa.</p>
     <p>Sparbanksspåret följer med appen färdigt inlagt, så där behöver ni inte göra något. Kör ni på en annan anläggning: åk en runda med klockan eller telefonen, exportera GPX och läs in filen under <b>Vind &amp; sikte</b>. Appen klipper ut ett varv, förenklar loggen och räknar sedan tvärvinden för varje sträcka för sig. Kartan färgar spåret grönt där snön landar innanför spårbredden och rött där den blåser förbi.</p>
-    <p>Ligger platsen ni valt längre än en och en halv mil från Sparbanksspåret döljs det inbyggda spåret, eftersom en karta över Lidköping ovanpå Arvikas väderprognos bara vore vilseledande. Vill ni ändå se hur funktionen fungerar finns knappen att visa det som exempel. Varje spår har sin egen kanonuppställning sparad, så det går att växla mellan anläggningar utan att bygga om.</p>
+    <p>Ligger platsen ni valt längre än en och en halv mil från Sparbanksspåret döljs det inbyggda spåret, eftersom en karta över Lidköping ovanpå Arvikas väderprognos bara vore vilseledande. Vill ni ändå se hur funktionen fungerar finns knappen att visa det som exempel. Varje spår har sin egen kanonuppställning sparad, så det går att växla mellan anläggningar utan att bygga om. Flikarna <b>Snödjup</b> och <b>Uppdrag</b> visar marken vid Sparbanksspåret och syns därför också bara där.</p>
     <p>Placera sedan ut fläktar och lansar på kartan. Varje aggregat får sitt eget råd utifrån hur spåret ligger just där. Reglaget under kartan spolar fram i prognosen, så ni ser i förväg vilka sträckor som blir omöjliga när vinden vrider vid tvåtiden.</p>
 
     <h3>Var lansarna ställs</h3>
@@ -4234,6 +4265,22 @@ $("infoNav").onclick = e => {
 };
 
 $("btnMap").onclick = openMap;
+
+// Raden vid första besöket. "Första" är att ingen plats finns sparad, och det
+// måste läsas innan ensureDefaultFavorite sparar förvalet. Därför ligger det
+// en egen flagga kvar tills man valt plats eller stängt raden; annars vore den
+// borta redan nästa gång appen öppnades. Den som redan använder appen har en
+// sparad plats och ser den aldrig.
+function initFirstVisit() {
+  if (localStorage.getItem("snowLat") === null) localStorage.setItem("snowFirstVisit", "1");
+  $("firstVisit").hidden = localStorage.getItem("snowFirstVisit") !== "1";
+}
+function hideFirstVisit() {
+  localStorage.removeItem("snowFirstVisit");
+  $("firstVisit").hidden = true;
+}
+$("btnFirstPlace").onclick = openMap;
+$("btnFirstClose").onclick = hideFirstVisit;
 $("btnCancelMap").onclick = () => closeModal("mapModal");
 // Fältet börjar tomt. Med förra platsens namn ifyllt räckte det att trycka
 // Spara för att tyst flytta den sparade platsen med samma namn hit.
@@ -4441,8 +4488,7 @@ $("btnWellApply").onclick = () => {
 };
 $("btnDemo").onclick = () => { useBuiltinTrack(); if (planMap) planMap._fitted = false; renderAll(); };
 $("btnBuiltin").onclick = async () => {
-  const near = haversine([place.lat, place.lon], BUILTIN_TRACK.centre) < BUILTIN_RANGE;
-  const ok = await ask(near
+  const ok = await ask(nearBuiltin()
     ? { title: "Tillbaka till Sparbanksspåret",
         text: "Ditt inlästa spår tas bort, men kanonuppställningen finns kvar om du läser in samma fil igen.",
         ok: "Byt tillbaka" }
@@ -5832,6 +5878,7 @@ window.addEventListener("appinstalled", () => {
 
 function init() {
   registerServiceWorker();
+  initFirstVisit();
   ensureDefaultFavorite();
   resolveTrack();
   populateFavorites();
