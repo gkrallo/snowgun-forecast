@@ -226,7 +226,7 @@ information från Copernicus Climate Change Service (ERA5).
 
 | Anrop | Vad | När |
 | --- | --- | --- |
-| `api.open-meteo.com/v1/forecast` | Kvartsvärden i tre dygn och timvärden 16 dygn fram (i regel femton), `models=best_match`. För Norden MET Nordic de första 2,5 dygnen, sedan ECMWF:s huvudprognos. Två anrop som slås ihop. | Vid start, var femtonde minut och när appen kommer fram efter tjugo minuter. |
+| `api.open-meteo.com/v1/forecast` | Kvartsvärden i tre dygn och timvärden 16 dygn fram (i regel femton), `models=best_match`. För Norden MET Nordic de första 2,5 dygnen, sedan ECMWF:s huvudprognos. Två anrop som slås ihop. | Vid start, var femtonde minut och när appen kommer fram med en prognos äldre än tio minuter. |
 | `ensemble-api.open-meteo.com/v1/ensemble` | ECMWF:s ensemble, `ecmwf_ifs025`: 51 varianter i 15 dygn. Kostar 16 anrop av gratiskvoten. | Efter prognosen, högst var tredje timme. |
 | `seasonal-api.open-meteo.com/v1/seasonal` | Veckomedlets avvikelse från det normala, `weekly=temperature_2m_anomaly`, sex veckor. | Efter prognosen, högst var tolfte timme. |
 

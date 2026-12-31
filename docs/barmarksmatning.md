@@ -173,8 +173,10 @@ Efterberäkna som vanligt. De nya positionerna läggs in i appen i Claude Code.
    dygn finns ungefär en halvtimme efter midnatt UTC.
 3. **Efterberäkna** med RTKLIB (gratis). Använd Tim Everetts version
    *RTKLIB-EX*, som tidigare hette *demo5*, för SparkFuns loggar. Den ligger i
-   `verktyg/rtklib/`, som inte följer med till GitHub. Hämta den från
-   rtklibexplorer på GitHub om mappen saknas. Inställningarna står i
+   `verktyg/rtklib/`, som inte följer med till GitHub. Hämta version **2.5.1**
+   från rtklibexplorer på GitHub om mappen saknas (`crx2rnx`, som packar upp
+   dygnsfilen, följer med). Barmarken är räknad med den versionen, och en
+   annan kan flytta höjderna. Inställningarna står i
    `docs/ppk-lidk.conf`, och här är de viktiga. Första gången gör vi det
    tillsammans i Claude Code.
    - Läge: *Kinematic*, frekvenser L1+L2, filter *Combined*
@@ -206,7 +208,8 @@ Efterberäkna som vanligt. De nya positionerna läggs in i appen i Claude Code.
    tills det är kört igen. Säg ungefär när det ändrades: mätningar från före
    dess räknas sedan inte där.
 6. När allt ser bra ut: **Spara barmark som fil**. Filen `barmark.json` läggs in
-   i appen, så att alla ser samma barmark.
+   i **Snökoll** (`app/barmark.json` där), som räknar snödjupet. Det är
+   originalet sedan 29 november 2026, och filen här i Snöprognos är fryst.
 
 ## Varför LIDK och inte brunn 7-locket
 

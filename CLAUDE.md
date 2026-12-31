@@ -220,14 +220,21 @@ planera hur offensiva de ska vara med pistning och vattenpåfyllnad.
 
 Snödjup = snöyta − barmark, ruta för ruta. Fliken **Snödjup** har än så länge
 bara barmarken. Snömätningen görs i Snökoll, för inloggade (beslutat 28
-november, i drift sedan 2 december): pucken sitter på pistmaskinen. Snökoll
-har en egen kopia av barmarken (`app/barmark.json` där, sedan 29 november).
-Mäts barmarken om här måste kopian där bytas, annars räknar de mot olika mark.
+november, i drift sedan 2 december): pucken sitter på pistmaskinen.
+
+**Originalet till barmarken är Snökolls `app/barmark.json`** sedan 29
+november. `barmark.json` här är fryst. Ett nytt barmarkspass räknas fram med
+verktygen här (Läs in mätning, Uppdrag) men läggs in i Snökoll, annars räknar
+snödjupet mot gammal mark utan att det syns. Flikarna Snödjup och Uppdrag tas
+bort härifrån när Snökoll har fått samma verktyg, inte före.
+
 Fältinstruktionen ligger i `docs/barmarksmatning.md`.
 
 Pistmaskinen (Kristian mätte 12 december): fräsen är 313 cm, banden 95 cm
-vardera och 280 cm över ytterkanterna, och pucken sitter ungefär mitt över
-höger band. Efterberäknade maskinpass ligger i `matdata/` (`ppk-2026-12-09-spar`,
+vardera och 280 cm över ytterkanterna. Pucken satt ungefär mitt över höger
+band till och med 22 december. Sedan 23 december sitter den 0,76 m till
+vänster om maskinens mitt. Antennhöjden för varje period står i Snökolls
+`docs/rtk-livematning.md`. Efterberäknade maskinpass ligger i `matdata/` (`ppk-2026-12-09-spar`,
 `pos-2026-12-06`, `pos-2026-12-02`). Analysen av vändningarna, som Snökolls
 förarvy bygger på, ligger i `matdata/vandningar-2026-12-12/`.
 
@@ -348,9 +355,28 @@ Firestore-dokument. Läs dem som bakgrund, inte som beslut.
   skogen bredvid in och uppdraget går aldrig bort. Första: vallen tvärs över
   spåret 15–20 m norr om brunn 2, 10–15 cm hög, schaktad 15 november efter
   passet.
-- **Firestore** (projekt `snoprognos`, inte inkopplat än): lägg aldrig ett helt
-  rutnät i ett dokument. Gränserna är 1 MiB och 40 000 indexposter per
-  dokument; konceptets förslag slår i dem efter ett par hundra meter gata.
+- **Ingen databas och ingen inloggning här**, och det ska det inte bli. Appen
+  är öppen för andra klubbar. Allt som kräver inloggning görs i Snökoll.
+
+## Kopierat till Snökoll
+
+Snökoll (`snowgun-controlsystem`, privat repo) är klubbens egen app. Ingen kod
+läser mellan repona, men delar av räkningen är kopierad dit. Ändras något av
+det här ska Snökoll följa med, och tvärtom. Rättningen av `achievableQuality`
+28 november (avrundning uppåt) missades där på just det viset.
+
+| Här | Ägs av |
+|---|---|
+| Våttemperatur, startgränser, `capacity`, `achievableQuality`, drift och vindgränser | Snöprognos |
+| `BUILTIN_WELLS` och `BUILTIN_TRACK` | Snöprognos |
+| `BARE_ORIGIN`, `BARE_M` och `bareFill` | måste vara lika i båda |
+| `barmark.json` | Snökoll, fryst här |
+
+Snökoll har kvar den gamla spårlinjen. Den byts efter säsongen, eftersom
+sträckornas nummer i historiken räknas från linjens första punkt.
+
+`matdata/` och `verktyg/` används för Snökolls mätpass också. Skripten där har
+fasta sökvägar hit, så flytta inte mapparna utan att gå igenom dem.
 
 ## Fallgropar som redan kostat tid
 
@@ -456,22 +482,13 @@ Firestore-dokument. Läs dem som bakgrund, inte som beslut.
 
 ## Testning
 
-(`run.mjs` och `survey.mjs` ligger inte i repot än — tills de gör det är
-`unit.mjs` det som körs.)
-
-`node run.mjs` kör appen i jsdom med påhittad väderdata, går igenom alla
-flikar, inställningar och infokapitel, läser in en GPX och placerar aggregat.
-Den ska gå igenom utan fel före varje commit. `survey.mjs` testar GPS-
-inmätningen med simulerade fix, inklusive ett cachat startfix och ett grovt
-felaktigt.
-
 `node unit.mjs` kontrollerar siffrorna: våttemperatur, startgränser, drift,
 körfönster, varvdetektering, täckning, brunnar, lagring, Kyla framåt
 (ensemblen, banden, veckorna, ett vanligt år) och service worker. Den påhittade hämtningen
 svarar med `weather()`, `ensembleData()` eller `weeklyData()` efter adressen;
 `normalData()` gör en påhittad `normal.json` med 366 dygn, så att testerna
 går året runt.
-Ska också gå igenom före varje commit. Tester märkta KÄNT FEL visas som
+Ska gå igenom före varje commit. Tester märkta KÄNT FEL visas som
 "todo" och fäller inte körningen — ta bort markeringen när felet är rättat.
 
 jsdom installeras lokalt utan paketfiler:
